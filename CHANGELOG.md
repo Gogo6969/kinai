@@ -5,6 +5,22 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.158] — 2026-11-27
+
+### Added
+
+- **Spelling help in the message box.** A word that looks wrong gets a
+  broken red underline. Click the word and a small popup shows the likely
+  correct spellings; click one to use it. The X closes the popup and
+  leaves the word as it is — it is then not underlined again on that
+  device. The word you are still typing is left alone until you move on.
+  KinAI asks the spell checker that is built into the computer, so
+  nothing you type leaves the device and the languages are the ones that
+  computer knows. Commands, links, file names and abbreviations are never
+  underlined. Works in the chat window and the quick-chat overlay.
+  Tried on the Mac; on Windows and Linux it depends on the spell checker
+  and dictionaries installed there — without one, nothing is underlined.
+
 ## [0.2.157] — 2026-11-27
 
 ### Fixed
