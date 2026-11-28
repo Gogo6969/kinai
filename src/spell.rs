@@ -45,18 +45,20 @@ pub fn check(text: &str) -> Vec<Misspelling> {
     found.retain(|m| m.len > 0 && m.start + m.len <= units.len() && worth_flagging(&units, m));
     found.sort_by_key(|m| m.start);
     found.dedup_by_key(|m| m.start);
-    if mostly_wrong(found.len(), words(&units).len()) {
+    if !platform::LANGUAGE_AWARE && mostly_wrong(found.len(), words(&units).len()) {
         return Vec::new();
     }
     found.truncate(MAX_FINDINGS);
     found
 }
 
-/// A text in which nearly half of the words are "wrong" is not badly
-/// spelled — it is written in a language this computer's checker does not
-/// know. Underlining all of it would only be noise, so nothing is shown.
+/// Where the checker cannot tell languages apart (Windows, Linux): a text
+/// in which most of the words are "wrong" is not badly spelled — it is
+/// written in a language this computer has no dictionary for. Underlining
+/// all of it would only be noise, so nothing is shown. The bar is high on
+/// purpose: a sentence with a slip in every second word is still shown.
 fn mostly_wrong(wrong: usize, words: usize) -> bool {
-    words >= 5 && wrong * 100 >= words * 40
+    words >= 5 && wrong * 100 >= words * 60
 }
 
 /// Likely correct spellings for the word at `start`..`start+len` of `text`
@@ -171,17 +173,37 @@ mod platform {
     use super::Misspelling;
     use objc2::rc::Retained;
     use objc2_app_kit::NSSpellChecker;
-    use objc2_foundation::{NSArray, NSRange, NSString, NSTextCheckingResult, NSTextCheckingType};
+    use objc2_foundation::{NSLocale, NSRange, NSString, NSTextCheckingType};
 
-    /// The wrong ranges of `s` and the language the Mac took the text for.
-    ///
-    /// This is the call macOS text fields use: it first decides which
-    /// language the text is in ("Automatic by Language") and then checks
-    /// against that one. So a German sentence on an English Mac is checked
-    /// as German, and a wrong English word is not waved through because it
-    /// happens to exist in one of thirty other languages — which is what the
-    /// older word-by-word call does when language detection is on.
-    fn run(checker: &NSSpellChecker, s: &NSString) -> (Retained<NSArray<NSTextCheckingResult>>, Option<Retained<NSString>>) {
+    /// This platform settles the language of a text itself (see `decide`),
+    /// so the "mostly wrong = unknown language" guess is not needed.
+    pub const LANGUAGE_AWARE: bool = true;
+
+    type Ranges = Vec<(usize, usize)>;
+
+    /// "en-US" / "pt_BR" → "en" / "pt".
+    fn primary(tag: &str) -> String {
+        tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()
+    }
+
+    /// The Mac's first spelling language. Not `checker.language()`: that one
+    /// follows the text checked last, so after a German prompt a lone
+    /// English word would be judged — and corrected — as German.
+    fn own_language(checker: &NSSpellChecker) -> Retained<NSString> {
+        checker
+            .userPreferredLanguages()
+            .iter()
+            .next()
+            .unwrap_or_else(|| checker.language())
+    }
+
+    /// What the Mac itself takes the text for, and what is wrong in THAT
+    /// language. This is the call macOS text fields use ("Automatic by
+    /// Language"). On its own it is too trusting: it picks among every
+    /// spelling language the Mac has (thirty or more), and a short English
+    /// sentence with a few slips is easily "recognised" as Norwegian, where
+    /// half of the slips happen to be words. `decide` keeps it in check.
+    fn detected(checker: &NSSpellChecker, s: &NSString) -> (Ranges, String) {
         checker.setAutomaticallyIdentifiesLanguages(true);
         let mut orthography = None;
         // SAFETY: no options dictionary, and a null word count is allowed.
@@ -196,62 +218,83 @@ mod platform {
                 std::ptr::null_mut(),
             )
         };
-        let lang = orthography.map(|o| o.dominantLanguage());
-        (results, lang)
-    }
-
-    /// The Mac's first spelling language. Not `checker.language()`: that one
-    /// follows the text checked last, so after a German prompt a lone
-    /// English word would be judged — and corrected — as German.
-    fn own_language(checker: &NSSpellChecker) -> Retained<NSString> {
-        checker
-            .userPreferredLanguages()
-            .iter()
-            .next()
-            .unwrap_or_else(|| checker.language())
-    }
-
-    /// "und" = the text is too short to tell its language (a single word).
-    fn undetermined(lang: &Option<Retained<NSString>>) -> bool {
-        lang.as_ref().is_none_or(|l| l.to_string() == "und")
-    }
-
-    pub fn check(text: &str, units: &[u16]) -> Vec<Misspelling> {
-        let checker = NSSpellChecker::sharedSpellChecker();
-        let s = NSString::from_str(text);
-        let total = units.len();
-        let (results, lang) = run(&checker, &s);
-        let mut ranges: Vec<(usize, usize)> = results
+        let ranges = results
             .iter()
             .map(|r| {
                 let x = r.range();
                 (x.location, x.length)
             })
             .collect();
-        if ranges.is_empty() && undetermined(&lang) {
-            // Too short to tell the language: check against the Mac's own
-            // first language, one word after the other.
-            let own = own_language(&checker);
-            let mut at = 0usize;
-            while at < total && ranges.len() < super::MAX_FINDINGS {
-                // SAFETY: a null word count is allowed.
-                let r: NSRange = unsafe {
-                    checker.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
-                        &s,
-                        at as isize,
-                        Some(&own),
-                        false,
-                        0,
-                        std::ptr::null_mut(),
-                    )
-                };
-                if r.length == 0 || r.location < at || r.location + r.length > total {
-                    break;
-                }
-                ranges.push((r.location, r.length));
-                at = r.location + r.length;
+        let lang = orthography
+            .map(|o| o.dominantLanguage().to_string())
+            .unwrap_or_else(|| "und".to_string());
+        (ranges, lang)
+    }
+
+    /// What is wrong when the text is read as `language`, word by word.
+    fn wrong_in(checker: &NSSpellChecker, s: &NSString, language: &NSString) -> Ranges {
+        let total = s.length();
+        let mut out = Vec::new();
+        let mut at = 0usize;
+        while at < total && out.len() < super::MAX_FINDINGS * 4 {
+            // SAFETY: a null word count is allowed.
+            let r: NSRange = unsafe {
+                checker.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+                    s,
+                    at as isize,
+                    Some(language),
+                    false,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            if r.length == 0 || r.location < at || r.location + r.length > total {
+                break;
+            }
+            out.push((r.location, r.length));
+            at = r.location + r.length;
+        }
+        out
+    }
+
+    /// The wrong ranges of the text and the language to guess corrections in.
+    ///
+    /// * The Mac's guess is believed when it names a language this Mac is
+    ///   set to (System Settings → Language & Region).
+    /// * Any other guess is believed only for a longer text that is nearly
+    ///   clean in that language and mostly wrong in the Mac's own — a real
+    ///   text in a foreign language, which is then checked in it.
+    /// * Everything else is read in the Mac's own first language.
+    fn decide(checker: &NSSpellChecker, s: &NSString, units: &[u16]) -> (Ranges, Retained<NSString>) {
+        let own = own_language(checker);
+        let (theirs, lang) = detected(checker, s);
+        let lang_tag = primary(&lang);
+        if lang_tag != "und" {
+            let mut mine: Vec<String> = vec![primary(&own.to_string())];
+            mine.extend(NSLocale::preferredLanguages().iter().map(|l| primary(&l.to_string())));
+            if mine.contains(&lang_tag) {
+                return (theirs, NSString::from_str(&lang));
             }
         }
+        let ours = wrong_in(checker, s, &own);
+        let words = super::words(units).len();
+        if lang_tag != "und" && foreign_text(words, theirs.len(), ours.len()) {
+            return (theirs, NSString::from_str(&lang));
+        }
+        (ours, own)
+    }
+
+    /// A text of `words` words with `theirs` wrong in the guessed language
+    /// and `ours` wrong in the Mac's own: is it really in the guessed one?
+    pub(super) fn foreign_text(words: usize, theirs: usize, ours: usize) -> bool {
+        words >= 6 && theirs * 100 <= words * 20 && ours * 100 >= words * 50
+    }
+
+    pub fn check(text: &str, units: &[u16]) -> Vec<Misspelling> {
+        let checker = NSSpellChecker::sharedSpellChecker();
+        let s = NSString::from_str(text);
+        let total = units.len();
+        let (ranges, _) = decide(&checker, &s, units);
         ranges
             .into_iter()
             .filter(|(start, len)| *len > 0 && start + len <= total)
@@ -269,14 +312,13 @@ mod platform {
         if len == 0 || start + len > s.length() {
             return Vec::new();
         }
-        // Guess in the language of the whole text, not of the lone word.
-        let (_, lang) = run(&checker, &s);
-        let own = own_language(&checker);
-        let lang = if undetermined(&lang) { Some(own) } else { lang };
+        // Guess in the language the text was checked in.
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let (_, lang) = decide(&checker, &s, &units);
         match checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(
             NSRange::new(start, len),
             &s,
-            lang.as_deref(),
+            Some(&lang),
             0,
         ) {
             Some(list) => list.iter().map(|g| g.to_string()).collect(),
@@ -299,6 +341,9 @@ mod platform {
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
     };
+
+    /// No language detection here: see `mostly_wrong`.
+    pub const LANGUAGE_AWARE: bool = false;
 
     thread_local! {
         /// One checker per language of the user, made on first use. Empty
@@ -467,6 +512,9 @@ mod platform {
     use std::cell::RefCell;
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
+    /// No language detection here: see `mostly_wrong`.
+    pub const LANGUAGE_AWARE: bool = false;
+
     /// libenchant-2, loaded at run time. The web view (WebKitGTK) depends on
     /// it, so it is there wherever KinAI runs; whether it has a dictionary
     /// for the user's language is up to that computer.
@@ -618,6 +666,7 @@ mod platform {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod platform {
     use super::Misspelling;
+    pub const LANGUAGE_AWARE: bool = false;
     pub fn check(_text: &str, _units: &[u16]) -> Vec<Misspelling> {
         Vec::new()
     }
@@ -683,10 +732,10 @@ mod tests {
 
     #[test]
     fn a_text_in_an_unknown_language_gets_no_underlines() {
-        assert!(mostly_wrong(4, 8));
-        assert!(mostly_wrong(2, 5));
-        assert!(!mostly_wrong(1, 5));
-        assert!(!mostly_wrong(3, 4), "too short to judge");
+        assert!(mostly_wrong(6, 8));
+        assert!(mostly_wrong(3, 5));
+        assert!(!mostly_wrong(3, 6), "a slip in every second word is still shown");
+        assert!(!mostly_wrong(4, 4), "too short to judge");
         assert!(!mostly_wrong(3, 12));
     }
 
@@ -734,8 +783,32 @@ mod tests {
         assert!(check("The weather is nice today and we are going for a walk.").is_empty());
     }
 
-    /// macOS decides the language of the text first, so a German sentence
-    /// on an English Mac is checked as German.
+    /// A short English sentence with several slips used to be "recognised"
+    /// as Norwegian, where two of the three slips are words — one underline
+    /// instead of three.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn several_slips_in_a_short_sentence_are_all_found() {
+        let words = |t: &str| check(t).into_iter().map(|m| m.word).collect::<Vec<_>>();
+        assert_eq!(words("Goodbye mye deare friende"), ["mye", "deare", "friende"]);
+        assert_eq!(words("Thiss is wronng and alsso strange"), ["Thiss", "wronng", "alsso"]);
+        assert_eq!(words("I like mye house"), ["mye"]);
+        let ideas = suggest("Goodbye mye deare friende", 18, 7);
+        assert!(ideas.iter().any(|s| s == "friend"), "suggestions: {ideas:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_longer_clean_text_counts_as_a_foreign_language() {
+        use super::platform::foreign_text;
+        assert!(foreign_text(9, 0, 6), "a clean sentence, mostly wrong in the own language");
+        assert!(foreign_text(9, 1, 6), "one slip in it is fine");
+        assert!(!foreign_text(4, 1, 3), "too short to be sure");
+        assert!(!foreign_text(9, 3, 6), "not clean in the guessed language either");
+        assert!(!foreign_text(9, 0, 2), "mostly fine in the own language: it IS the own language");
+    }
+
+    /// A longer German sentence on an English Mac is checked as German.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_german_sentence_is_checked_as_german_on_a_mac() {

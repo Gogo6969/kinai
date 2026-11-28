@@ -138,12 +138,19 @@
     if (el && twinEl) twinEl.scrollTop = el.scrollTop;
   }
 
+  let typingTimer: ReturnType<typeof setTimeout> | undefined;
+
   function onInput() {
     if (!el) return;
     typingEnd = el.selectionStart === el.selectionEnd ? el.selectionStart : null;
+    // A pause means the word is finished, also without a space after it —
+    // otherwise the last word of a prompt would never get its underline.
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => (typingEnd = null), 1200);
   }
 
   function onCaretMove() {
+    clearTimeout(typingTimer);
     typingEnd = null;
   }
 
@@ -171,6 +178,7 @@
     box.addEventListener('blur', onBlur);
     window.addEventListener('resize', measure);
     return () => {
+      clearTimeout(typingTimer);
       ro.disconnect();
       box.removeEventListener('scroll', syncScroll);
       box.removeEventListener('input', onInput);

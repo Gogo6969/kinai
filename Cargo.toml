@@ -142,7 +142,7 @@ hound = "3.5"
 # (src/spell.rs). Both crates are already in the tree through Tauri.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSRange", "NSArray", "NSTextCheckingResult", "NSOrthography"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSRange", "NSArray", "NSTextCheckingResult", "NSOrthography", "NSLocale"] }
 
 # Spell checking on Windows: the system's spell-checking service
 # (src/spell.rs). Same `windows` version Tauri already builds.
