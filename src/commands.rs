@@ -3421,6 +3421,22 @@ pub fn note_activity() {
     crate::activity::touch();
 }
 
+/// Wrong words in the message box, found by this computer's own spell
+/// checker (see `spell.rs`). Deliberately NOT async: a plain command runs on
+/// the UI thread, which is where the system checkers want to be called. The
+/// text stays on the device and is not logged.
+#[tauri::command]
+pub fn spell_check(text: String) -> Vec<crate::spell::Misspelling> {
+    crate::spell::check(&text)
+}
+
+/// Likely correct spellings for the word the writer clicked: the word at
+/// `start`..`start+len` (JavaScript string positions) of the box's text.
+#[tauri::command]
+pub fn spell_suggest(text: String, start: usize, len: usize) -> Vec<String> {
+    crate::spell::suggest(&text, start, len)
+}
+
 #[tauri::command]
 pub async fn check_updates(app: AppHandle) -> Result<()> {
     updater::check_once(&app).await;

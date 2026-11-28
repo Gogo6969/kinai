@@ -716,7 +716,21 @@ export const api = {
   /** "Somebody is using this window." Carries nothing but the moment —
    *  a self-installing update waits until these stop coming. */
   noteActivity: () => invoke<void>('note_activity'),
+  /** Wrong words of a message-box text, found by this computer's own spell
+   *  checker. Positions are JavaScript string indices. Empty when the
+   *  computer has no checker for the language. */
+  spellCheck: (text: string) => invoke<Misspelling[]>('spell_check', { text }),
+  /** Likely correct spellings for one of those words, best first. The whole
+   *  text comes along so the checker guesses in the text's language. */
+  spellSuggest: (text: string, start: number, len: number) =>
+    invoke<string[]>('spell_suggest', { text, start, len }),
 };
+
+export interface Misspelling {
+  start: number;
+  len: number;
+  word: string;
+}
 
 export const events = {
   /** Host-side: a report just arrived (or the host filed one). */

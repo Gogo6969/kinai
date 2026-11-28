@@ -2,6 +2,7 @@
   import { imageFromNativeClipboard, pastedFiles, pasteHasText } from '$lib/clipboardImage';
   import { api, events, type Attachment } from '$lib/api';
   import { PromptRecall, recallDirection } from '$lib/promptRecall';
+  import SpellLayer from './SpellLayer.svelte';
   import { streamMarkdown } from '$lib/stream-html';
   import { fileToDataUrl } from '$lib/image';
   import { onMount, onDestroy } from 'svelte';
@@ -447,7 +448,7 @@
 
 <div class="h-screen w-screen grid place-items-start justify-center pt-2">
   <div bind:this={containerEl} class="kin-glass rounded-2xl w-[720px] animate-slide-down">
-    <form onsubmit={submit} class="flex items-center gap-3 px-5 py-3">
+    <form onsubmit={submit} class="relative flex items-center gap-3 px-5 py-3">
       <Logo size={26} glow={false} />
       <textarea
         bind:this={inputEl}
@@ -480,6 +481,7 @@
         }}
         onpaste={onPaste}
       ></textarea>
+      <SpellLayer el={inputEl} value={input} place="below" />
       <MicButton
         compact
         ontranscript={(t) => {

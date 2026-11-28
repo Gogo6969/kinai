@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { PromptRecall, recallDirection } from '$lib/promptRecall';
   import MessageBubble from './MessageBubble.svelte';
+  import SpellLayer from './SpellLayer.svelte';
   import MicButton from './MicButton.svelte';
   import ThinkingDots from './ThinkingDots.svelte';
   import ThinkingPanel from './ThinkingPanel.svelte';
@@ -1090,6 +1091,7 @@
           if (e.key === 'Enter' && !e.shiftKey) submit(e);
         }}
       ></textarea>
+      <SpellLayer el={inputEl} value={input} />
       <!-- Hidden twin the composer is measured on (see autoGrowTextarea).
            Fixed and off-screen so it can never add a scrollbar or move
            anything. -->

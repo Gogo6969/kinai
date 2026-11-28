@@ -138,6 +138,21 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
 hound = "3.5"
+# Spell checking in the message box asks the Mac's own checker
+# (src/spell.rs). Both crates are already in the tree through Tauri.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSRange", "NSArray", "NSTextCheckingResult", "NSOrthography"] }
+
+# Spell checking on Windows: the system's spell-checking service
+# (src/spell.rs). Same `windows` version Tauri already builds.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = ["Win32_Globalization", "Win32_System_Com", "System_UserProfile", "Foundation_Collections"] }
+
+# Spell checking on Linux: libenchant-2 is loaded at run time
+# (src/spell.rs). Already in the tree through Tauri.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
 
 [dev-dependencies]
 # Sandbox HOME during JWT roundtrip tests so they don't touch the

@@ -247,6 +247,21 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     slot_health: () => w.__mockSlotHealth ?? {},
     // Counted so a test can see that keys and clicks are reported — and
     // that they are throttled.
+    // A tiny stand-in for the computer's spell checker, so the underlines
+    // and the popup can be tried in a plain browser.
+    spell_check: (a) => {
+      const out: { start: number; len: number; word: string }[] = [];
+      const re = /[\p{L}']+/gu;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(String(a?.text ?? '')))) {
+        if (MOCK_SPELLING[m[0].toLowerCase()] !== undefined) {
+          out.push({ start: m.index, len: m[0].length, word: m[0] });
+        }
+      }
+      return out;
+    },
+    spell_suggest: (a) =>
+      MOCK_SPELLING[String(a?.text ?? '').substr(a?.start ?? 0, a?.len ?? 0).toLowerCase()] ?? [],
     note_activity: () => {
       w.__mockActivityNotes = (w.__mockActivityNotes ?? 0) + 1;
       return null;
@@ -695,3 +710,12 @@ function longThreadMessages(n: number) {
   }
   return out;
 }
+
+const MOCK_SPELLING: Record<string, string[]> = {
+  sentense: ['sentence', 'sentences', 'sent ense'],
+  mistaek: ['mistake', 'mistaken'],
+  wether: ['weather', 'whether', 'wetter'],
+  recieve: ['receive'],
+  teh: ['the', 'tech', 'ten'],
+  xqzv: [],
+};

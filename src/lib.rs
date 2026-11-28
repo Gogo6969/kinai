@@ -19,6 +19,7 @@ pub mod logsafe;
 pub mod network;
 pub mod reminders;
 pub mod slash;
+pub mod spell;
 pub mod availability;
 pub mod panic_log;
 pub mod telegram;
@@ -496,6 +497,8 @@ pub fn run() {
             commands::check_updates,
             commands::install_update,
             commands::note_activity,
+            commands::spell_check,
+            commands::spell_suggest,
             commands::kinai_version,
             commands::open_logs_dir,
             commands::mark_setup_completed,
