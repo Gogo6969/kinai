@@ -350,6 +350,11 @@ const STATEMENTS: &[&str] = &[
     // `row_to_reminder` does a plain `get` — the query landing first is a
     // "no such column" error, which `run` does not swallow.
     r#"ALTER TABLE reminders ADD COLUMN occurrence_local TEXT NOT NULL DEFAULT ''"#,
+    // How loudly a reminder announces itself when it is due: '' (the
+    // popup only — every row written before alarms), 'frame', 'sound' or
+    // 'both' (`reminders::spec::Alarm`). Same ordering rule as the column
+    // above: it ships together with `COLS` gaining it.
+    r#"ALTER TABLE reminders ADD COLUMN alarm TEXT NOT NULL DEFAULT ''"#,
     // A thread's running summary of the messages that have scrolled out of
     // the model's view (`context::compaction`), and the `created_at` of the
     // newest message it covers. NULL on every existing thread, so there is

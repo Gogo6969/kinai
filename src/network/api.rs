@@ -123,6 +123,10 @@ pub struct CreateBody {
     /// `daily`, `weekdays`, `weekly`, `monthly`. Omit for a one-off.
     #[serde(default)]
     repeat: Option<String>,
+    /// `frame` (a red frame blinks around the screen), `sound` (an alarm
+    /// rings) or `both`, until the member reacts. Omit for the popup only.
+    #[serde(default)]
+    alarm: Option<String>,
 }
 
 /// `POST /v1/reminders`
@@ -167,6 +171,17 @@ pub async fn create(
         }
     };
 
+    let alarm = match spec::Alarm::parse(body.alarm.as_deref().unwrap_or("")) {
+        Some(a) => a,
+        None => {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "bad_alarm",
+                "alarm must be frame, sound or both",
+            ))
+        }
+    };
+
     let planned = spec::plan(&body.text, when, repeat, tz, &tz_name, chrono::Utc::now())
         .map_err(|r| err(StatusCode::UNPROCESSABLE_ENTITY, r.code(), r.prose()))?;
 
@@ -202,6 +217,7 @@ pub async fn create(
             None,
             planned.repeat.as_str(),
             &planned.occurrence_local,
+            alarm.as_str(),
         )
         .await
         .map_err(|e| {

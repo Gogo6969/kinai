@@ -302,6 +302,13 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       }
     },
     reminder_action: () => null,
+    // The alarm windows are native; in a browser the wish is only recorded
+    // so a test can read what the screens would be showing.
+    set_alarm: (a) => {
+      w.__mockAlarm = { frame: !!a?.frame, sound: !!a?.sound };
+      (w.__mockAlarmCalls ??= []).push(w.__mockAlarm);
+      return null;
+    },
     // Memory: an unhandled command would return null, Settings → Memory
     // would read `.length` of it and land on the error page. An in-memory
     // list keeps the page and its add / edit / delete buttons usable.

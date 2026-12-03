@@ -60,6 +60,12 @@ pub struct Reminder {
     /// 03:00 — `due_local` says 03:00, this still says 02:30, and that is
     /// the only reason the series is back at 02:30 the next day.
     pub occurrence_local: String,
+    /// "", "frame", "sound" or "both" — see `reminders::spec::Alarm`. A
+    /// due reminder with an alarm blinks a red frame around the screen
+    /// and/or rings until the member reacts to it. `default` so a message
+    /// from an older host (which sends no such field) still decodes.
+    #[serde(default)]
+    pub alarm: String,
     pub status: String,
     pub fired_at: Option<String>,
     pub source_msg_id: Option<String>,
@@ -68,7 +74,7 @@ pub struct Reminder {
 }
 
 const COLS: &str = "id, peer_id, thread_id, text, due_at, tz, due_local, repeat, \
-                    occurrence_local, status, fired_at, source_msg_id, created_at, updated_at";
+                    occurrence_local, alarm, status, fired_at, source_msg_id, created_at, updated_at";
 
 /// Render a UTC instant as the member's wall-clock. Falls back to the
 /// host's own zone when `tz` is empty or unknown, which is also what the
@@ -92,6 +98,7 @@ pub async fn create(
     source_msg_id: Option<&str>,
     repeat: &str,
     occurrence_local: &str,
+    alarm: &str,
 ) -> Result<Reminder> {
     let text = text.trim();
     if text.is_empty() {
@@ -106,9 +113,9 @@ pub async fn create(
     let due_local = local_display(due_at, tz);
     sqlx::query(
         "INSERT INTO reminders (id, peer_id, thread_id, text, due_at, tz, due_local, repeat,
-                                occurrence_local, status, fired_at, source_msg_id,
+                                occurrence_local, alarm, status, fired_at, source_msg_id,
                                 created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?10, ?11, 'scheduled', NULL, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?10, ?11, ?12, 'scheduled', NULL, ?8, ?9, ?9)",
     )
     .bind(&id)
     .bind(peer_id)
@@ -121,6 +128,7 @@ pub async fn create(
     .bind(&now)
     .bind(repeat)
     .bind(occurrence_local)
+    .bind(alarm)
     .execute(pool)
     .await?;
     Ok(Reminder {
@@ -133,6 +141,7 @@ pub async fn create(
         due_local,
         repeat: repeat.into(),
         occurrence_local: occurrence_local.into(),
+        alarm: alarm.into(),
         status: STATUS_SCHEDULED.into(),
         fired_at: None,
         source_msg_id: source_msg_id.map(|s| s.into()),
@@ -626,6 +635,7 @@ fn row_to_reminder(r: sqlx::sqlite::SqliteRow) -> Reminder {
         due_local: r.get("due_local"),
         repeat: r.get("repeat"),
         occurrence_local: r.get("occurrence_local"),
+        alarm: r.get("alarm"),
         status: r.get("status"),
         fired_at: opt("fired_at"),
         source_msg_id: opt("source_msg_id"),
@@ -650,7 +660,7 @@ mod tests {
     async fn seed_daily(pool: &SqlitePool, peer: &str, first_local: &str) -> Reminder {
         let tz: chrono_tz::Tz = BERLIN.parse().unwrap();
         let due = crate::reminders::spec::local_to_utc_forgiving(wall(first_local), Some(tz));
-        create(pool, peer, None, "take the pills", due, BERLIN, None, "daily", first_local)
+        create(pool, peer, None, "take the pills", due, BERLIN, None, "daily", first_local, "")
             .await
             .expect("seed")
     }
@@ -927,7 +937,7 @@ mod tests {
     }
 
     async fn seed(pool: &SqlitePool, peer: &str, text: &str, due: DateTime<Utc>) -> Reminder {
-        create(pool, peer, Some("thread-1"), text, due, "Europe/Berlin", None, "", "")
+        create(pool, peer, Some("thread-1"), text, due, "Europe/Berlin", None, "", "", "")
             .await
             .unwrap()
     }
@@ -953,9 +963,9 @@ mod tests {
         assert_eq!(r.due_local, "2030-07-01T09:00");
         assert!(r.due_at.ends_with("+00:00"), "stored as UTC: {}", r.due_at);
         // Validation.
-        assert!(create(&pool, "ALICE", None, "   ", due, "Europe/Berlin", None, "", "").await.is_err());
+        assert!(create(&pool, "ALICE", None, "   ", due, "Europe/Berlin", None, "", "", "").await.is_err());
         let long = "x".repeat(MAX_TEXT_CHARS + 1);
-        assert!(create(&pool, "ALICE", None, &long, due, "Europe/Berlin", None, "", "").await.is_err());
+        assert!(create(&pool, "ALICE", None, &long, due, "Europe/Berlin", None, "", "", "").await.is_err());
     }
 
     #[tokio::test]
@@ -1032,6 +1042,25 @@ mod tests {
         assert_eq!(s.status, STATUS_SCHEDULED);
         assert!(lease_due(&pool, Utc::now()).await.unwrap().is_empty(), "not due yet");
         assert_eq!(lease_due(&pool, Utc::now() + Duration::minutes(10)).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_alarm_flag_is_stored_and_survives_firing_and_snoozing() {
+        let pool = fresh_pool().await;
+        let due = at(Duration::minutes(-1));
+        let r = create(&pool, "ALICE", None, "take the cake out", due, "Europe/Berlin", None, "", "", "both")
+            .await
+            .unwrap();
+        assert_eq!(r.alarm, "both");
+        let leased = lease_due(&pool, Utc::now()).await.unwrap();
+        assert_eq!(leased[0].alarm, "both", "the scheduler hands the flag to every surface");
+        mark_fired(&pool, "ALICE", &r.id).await.unwrap();
+        assert_eq!(get(&pool, "ALICE", &r.id).await.unwrap().unwrap().alarm, "both");
+        let s = snooze(&pool, "ALICE", &r.id, 5).await.unwrap().unwrap();
+        assert_eq!(s.alarm, "both", "a snoozed alarm rings again");
+        // A plain reminder has none, and so does every row written before alarms.
+        let plain = seed(&pool, "ALICE", "water the plants", at(Duration::hours(1))).await;
+        assert_eq!(plain.alarm, "");
     }
 
     #[tokio::test]

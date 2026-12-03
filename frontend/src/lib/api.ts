@@ -389,6 +389,11 @@ export interface Reminder {
    *  series is set for — show THIS one while a repeating reminder is
    *  outstanding, because due_local already points at the next one. */
   occurrence_local: string;
+  /** "" for a normal reminder; "frame", "sound" or "both" for an alarm
+   *  reminder — while it is due, a red frame blinks around the screen
+   *  and/or an alarm rings until the member reacts. Absent from an older
+   *  host. */
+  alarm?: string;
   /** `fired` = delivered, waiting to be acknowledged (popup + "due now");
    *  `firing` is the scheduler's transient lease; `cancelled` rows are
    *  kept for history and never listed. */
@@ -716,6 +721,10 @@ export const api = {
   /** "Somebody is using this window." Carries nothing but the moment —
    *  a self-installing update waits until these stop coming. */
   noteActivity: () => invoke<void>('note_activity'),
+  /** Alarm reminders: what the screens should show right now — a blinking
+   *  red frame around every screen and/or a repeating alarm sound. Both
+   *  false takes it away. Calling it again with the same values is free. */
+  setAlarm: (frame: boolean, sound: boolean) => invoke<void>('set_alarm', { frame, sound }),
   /** Wrong words of a message-box text, found by this computer's own spell
    *  checker. Positions are JavaScript string indices. Empty when the
    *  computer has no checker for the language. */

@@ -68,6 +68,55 @@ pub enum Repeat {
     Monthly,
 }
 
+/// How a reminder announces itself when it is due, beyond the popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Alarm {
+    /// The popup only. The default, and every row written before alarms.
+    #[default]
+    None,
+    /// A red frame blinks around the whole screen.
+    Frame,
+    /// An alarm sound repeats.
+    Sound,
+    /// Frame and sound.
+    Both,
+}
+
+impl Alarm {
+    /// `""` means no alarm. Anything unrecognised is refused rather than
+    /// treated as none: somebody who asked for an alarm and misspelled the
+    /// word must hear about it now, not find out by missing the reminder.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "none" | "off" | "false" => Some(Alarm::None),
+            "frame" | "blink" | "visual" => Some(Alarm::Frame),
+            "sound" | "audio" => Some(Alarm::Sound),
+            "both" | "on" | "true" | "frame+sound" => Some(Alarm::Both),
+            _ => None,
+        }
+    }
+
+    /// What goes in the database column and over the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Alarm::None => "",
+            Alarm::Frame => "frame",
+            Alarm::Sound => "sound",
+            Alarm::Both => "both",
+        }
+    }
+
+    /// For a confirmation sentence: "with a red frame and an alarm sound".
+    pub fn human(self) -> &'static str {
+        match self {
+            Alarm::None => "",
+            Alarm::Frame => "with a blinking red frame around the screen",
+            Alarm::Sound => "with an alarm sound",
+            Alarm::Both => "with a blinking red frame around the screen and an alarm sound",
+        }
+    }
+}
+
 impl Repeat {
     /// `""` means once; anything unrecognised is refused rather than
     /// silently treated as once, which would quietly drop the repeat a
@@ -423,6 +472,19 @@ mod tests {
     use super::*;
 
     const TZ: &str = "Europe/Berlin";
+
+    #[test]
+    fn alarm_words_are_parsed_and_unknown_ones_refused() {
+        assert_eq!(Alarm::parse(""), Some(Alarm::None));
+        assert_eq!(Alarm::parse(" Both "), Some(Alarm::Both));
+        assert_eq!(Alarm::parse("frame"), Some(Alarm::Frame));
+        assert_eq!(Alarm::parse("sound"), Some(Alarm::Sound));
+        assert_eq!(Alarm::parse("true"), Some(Alarm::Both));
+        assert_eq!(Alarm::parse("siren"), None, "refused, not silently no alarm");
+        for a in [Alarm::None, Alarm::Frame, Alarm::Sound, Alarm::Both] {
+            assert_eq!(Alarm::parse(a.as_str()), Some(a), "what is stored reads back");
+        }
+    }
 
     fn zone() -> Option<chrono_tz::Tz> {
         Some("Europe/Berlin".parse().unwrap())

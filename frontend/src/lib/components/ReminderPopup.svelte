@@ -33,6 +33,8 @@
   } from '@lucide/svelte';
   import { goto } from '$app/navigation';
   import { app } from '$lib/stores/app.svelte';
+  import { api } from '$lib/api';
+  import { alarmWish } from '$lib/reminders';
   import {
     dayLabel,
     dayOf,
@@ -60,6 +62,27 @@
     if (index !== pos) index = pos;
   });
   let busy = $state(false);
+
+  /** Alarm reminders. While one is waiting here, a red frame blinks around
+   *  every screen and/or an alarm rings (`alarm.rs`); it stops the moment
+   *  the last one has been acknowledged, snoozed or stopped — which is the
+   *  queue this popup already keeps. A string, so the effect below runs
+   *  only when the wish itself changes, not on every queue update. */
+  const wish = $derived(alarmWish(app.dueReminders));
+  $effect(() => {
+    api.setAlarm(wish.includes('f'), wish.includes('s')).catch((e) => console.warn('alarm', e));
+  });
+  const alarmOn = $derived(wish !== '');
+  // An alarm has no time limit, so it must also stop when the reminder was
+  // answered somewhere else (another device, Telegram, the API). This
+  // window only learns that by asking; while an alarm is on it asks every
+  // 20 seconds, and `loadReminders` drops what the host no longer holds
+  // as due.
+  $effect(() => {
+    if (!alarmOn) return;
+    const id = setInterval(() => void app.loadReminders(), 20_000);
+    return () => clearInterval(id);
+  });
 
   /** Re-render the "late" badge as time passes, so a popup left on screen
    *  does not keep insisting it is one minute late an hour later. */
@@ -206,6 +229,9 @@
                if/else. They both belong here: "late" is about this card,
                "3 of 5" is about the pile. -->
           <div class="ml-auto flex items-center gap-1.5 shrink-0 self-center">
+            {#if current.alarm}
+              <span class="kin-rem-alarm text-[11px] rounded-full px-2.5 py-0.5">alarm</span>
+            {/if}
             {#if late}
               <span class="kin-rem-late text-[11px] rounded-full px-2.5 py-0.5">
                 {late}
@@ -304,6 +330,11 @@
 
       </div>
 
+      {#if alarmOn}
+        <p class="px-5 pt-3 -mb-1 text-[12px] text-white/50">
+          The alarm stops when you snooze or acknowledge{total > 1 ? ' every alarm reminder' : ''}.
+        </p>
+      {/if}
       <footer class="px-5 pt-4 pb-4 flex items-center gap-2">
         <div
           class="kin-rem-inset flex gap-1 rounded-lg p-[3px]"
@@ -424,6 +455,15 @@
     @apply text-teal-700;
   }
 
+  .kin-rem-alarm {
+    background: rgba(255, 31, 46, 0.18);
+    color: #ff7a84;
+    font-weight: 600;
+  }
+  :global(html.light) .kin-rem-alarm {
+    background: rgba(220, 20, 40, 0.12);
+    color: #b3121f;
+  }
   .kin-rem-late {
     @apply text-amber-300 bg-amber-400/15;
   }

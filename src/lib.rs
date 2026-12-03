@@ -2,6 +2,7 @@
 //! global hotkey, LLM client, and the never-lose-context pipeline.
 
 pub mod activity;
+pub mod alarm;
 pub mod attachments;
 pub mod auth;
 pub mod auto_update;
@@ -497,6 +498,7 @@ pub fn run() {
             commands::check_updates,
             commands::install_update,
             commands::note_activity,
+            alarm::set_alarm,
             commands::spell_check,
             commands::spell_suggest,
             commands::kinai_version,

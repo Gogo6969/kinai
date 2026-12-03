@@ -266,6 +266,15 @@ pub async fn execute(name: &str, args_json: &str, runtime: &ToolRuntime) -> Resu
                      {repeat_raw:?}. Nothing was set."
                 ));
             };
+            // Same rule for the alarm: an unknown word is refused, because
+            // "I asked for an alarm and it stayed silent" is found out too late.
+            let alarm_raw = args.get("alarm").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(alarm) = spec::Alarm::parse(alarm_raw) else {
+                return Ok(format!(
+                    "An alarm can be \"frame\" (a red frame blinks around the screen), \"sound\" \
+                     or \"both\" — not {alarm_raw:?}. Nothing was set."
+                ));
+            };
             let planned = match spec::plan(text, when, repeat, tz, &tz_name, chrono::Utc::now()) {
                 Ok(p) => p,
                 Err(rejected) => return Ok(rejected.prose()),
@@ -280,15 +289,25 @@ pub async fn execute(name: &str, args_json: &str, runtime: &ToolRuntime) -> Resu
                     runtime.source_msg_id.as_deref(),
                     planned.repeat.as_str(),
                     &planned.occurrence_local,
+                    alarm.as_str(),
                 )
                 .await?;
             Ok(format!(
                 "Reminder set for {}{} ({}): {}. It will pop up in KinAI on your devices, and on \
-                 Telegram if you're paired.{} [id {}]",
+                 Telegram if you're paired.{}{} [id {}]",
                 pretty_local(&r.due_local),
                 if repeat.repeats() { format!(", {}", repeat.human()) } else { String::new() },
                 r.tz,
                 r.text,
+                if alarm == spec::Alarm::None {
+                    String::new()
+                } else {
+                    format!(
+                        " It is an ALARM reminder: {}, on the computers where KinAI is running, \
+                         until somebody reacts to it.",
+                        alarm.human()
+                    )
+                },
                 if repeat.repeats() {
                     " It keeps coming back until you stop it."
                 } else {
@@ -737,6 +756,11 @@ fn set_reminder_def() -> ToolDef {
                             "type": "string",
                             "enum": ["daily", "weekdays", "weekly", "monthly"],
                             "description": "Omit for a one-off, which is the normal case. Set it when the user says the reminder should come back: \"every day\" → daily, \"every weekday\" / \"on work days\" → weekdays, \"every week\" / \"every Tuesday\" → weekly, \"every month\" / \"on the 1st\" → monthly. The time of day comes from due_local or in_minutes as usual, and a repeating reminder keeps that clock time even across a daylight-saving change. If the user asks for something this cannot express (\"every other Tuesday\", \"twice a day\"), do NOT approximate it — set nothing and say what is possible."
+                        },
+                        "alarm": {
+                            "type": "string",
+                            "enum": ["frame", "sound", "both"],
+                            "description": "Omit for a normal reminder, which is the usual case. Set it ONLY when the user asks for an alarm or says the reminder must not be missed. An alarm is \"both\" (blinking red frame AND sound) by default: \"with an alarm\", \"alarm me\", \"set an alarm\", \"make it loud\", \"I must not miss this\" → both — the word \"alarm\" alone never means sound only. Use one of the other two values only when the user explicitly leaves a part out: \"only blink\" / \"red frame, no sound\" / \"silent alarm\" → frame; \"only sound\" / \"just ring\" / \"no frame\" → sound. When due, the alarm keeps going on the user's screen until they react, so never add it on your own."
                         }
                     },
                     "required": ["text"]
@@ -804,6 +828,40 @@ mod reminder_tool_tests {
         ToolRuntime::from_tool_settings(&ToolSettings::default())
             .with_memory(Db { pool }, "ALICE")
             .with_source_msg("msg-1")
+    }
+
+    #[tokio::test]
+    async fn an_alarm_reminder_is_stored_with_its_flag_and_says_so() {
+        let rt = runtime().await;
+        let out = execute(
+            "set_reminder",
+            r#"{"text":"take the cake out","in_minutes":30,"alarm":"both"}"#,
+            &rt,
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("ALARM reminder"), "{out}");
+        assert!(out.contains("red frame") && out.contains("alarm sound"), "{out}");
+        let stored = rt.db.as_ref().unwrap().list_reminders("ALICE").await.unwrap();
+        assert_eq!(stored[0].alarm, "both");
+
+        // No flag: a normal reminder, and the confirmation does not mention one.
+        let out = execute("set_reminder", r#"{"text":"water the plants","in_minutes":30}"#, &rt)
+            .await
+            .unwrap();
+        assert!(!out.contains("ALARM"), "{out}");
+
+        // An unknown word sets nothing.
+        let out = execute(
+            "set_reminder",
+            r#"{"text":"feed the cat","in_minutes":30,"alarm":"siren"}"#,
+            &rt,
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("Nothing was set"), "{out}");
+        let stored = rt.db.as_ref().unwrap().list_reminders("ALICE").await.unwrap();
+        assert_eq!(stored.len(), 2);
     }
 
     #[tokio::test]

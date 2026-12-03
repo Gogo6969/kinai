@@ -180,3 +180,16 @@ export function lateness(dueAt: string, now: Date = new Date()): string | null {
   const days = Math.floor(hours / 24);
   return days === 1 ? '1 day late' : `${days} days late`;
 }
+
+/** What the alarm reminders among `due` ask of the screens: "" (nothing),
+ *  "f" (a blinking frame), "s" (a sound) or "fs". A string so callers can
+ *  compare two wishes with ===. */
+export function alarmWish(due: { alarm?: string }[]): string {
+  let frame = false;
+  let sound = false;
+  for (const r of due) {
+    if (r.alarm === 'frame' || r.alarm === 'both') frame = true;
+    if (r.alarm === 'sound' || r.alarm === 'both') sound = true;
+  }
+  return (frame ? 'f' : '') + (sound ? 's' : '');
+}

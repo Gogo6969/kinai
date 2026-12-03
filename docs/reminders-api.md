@@ -61,6 +61,7 @@ curl -X POST http://HOST:4847/v1/reminders \
 | `in_minutes` | one of | minutes from now, 1 to 366 days |
 | `due_local` | one of | `YYYY-MM-DDTHH:MM` in your own timezone |
 | `repeat` | no | `daily`, `weekdays`, `weekly`, `monthly` |
+| `alarm` | no | `frame`, `sound` or `both` — see "Alarm reminders" below |
 
 Give exactly one of `in_minutes` or `due_local`. `201` returns the stored
 reminder, including the `id` you need for the action route.
@@ -111,6 +112,7 @@ the sentence is for a human reading a log.
 | `no_when` | neither `in_minutes` nor `due_local` |
 | `ambiguous_when` | both of them |
 | `bad_repeat` | not one of the four words |
+| `bad_alarm` | not `frame`, `sound` or `both` |
 
 These codes are an API surface. Changing one is a breaking change.
 
@@ -133,3 +135,34 @@ loud, so this route cannot be the careless way in.
 
 **The log records that you wrote something, never what.** Reminder ids and
 peer ids only — the text is yours.
+
+## Alarm reminders
+
+Send `"alarm": "frame"`, `"sound"` or `"both"` with `POST /v1/reminders` and
+the reminder does more than pop up when it is due:
+
+| value | what happens on every computer of that member where KinAI is running |
+|---|---|
+| `frame` | a red frame blinks around every screen (inside the menu bar and the taskbar), once a second, on top of every other window; clicks pass through it |
+| `sound` | an alarm sound repeats |
+| `both` | frame and sound |
+
+It keeps going until somebody reacts to the reminder — acknowledge, snooze
+or stop, in KinAI's popup, on the Calendar page, over Telegram or through the
+action route below. There is no time limit; answered on another device, it
+stops here within about 20 seconds. A snoozed alarm reminder rings
+again when the snooze is over, and a repeating one rings at every occurrence.
+An alarm that comes due while the display is asleep rings at once; the frame
+is there when the display wakes.
+
+```sh
+curl -X POST "$HOST/v1/reminders" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"take the cake out of the oven","in_minutes":40,"alarm":"both"}'
+```
+
+In a chat the same thing is asked for in words, typed or spoken through the
+microphone button: "remind me in 40 minutes **with an alarm** to take the cake
+out". Telegram shows an alarm reminder as an ordinary reminder message; a
+phone cannot be made to blink from here. A device running an older KinAI
+shows the normal popup without the alarm.

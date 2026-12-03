@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>KinAI alarm</title>
+    <!--
+      The alarm of an alarm reminder (src/alarm.rs opens this page in a
+      see-through, click-through window on every screen). Plain HTML on
+      purpose: it must work without the app's own code, and it talks to
+      nothing. ?frame=1 draws the blinking red frame, ?sound=1 rings.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+      /* One blink a second: unmissable, and well below the three flashes a
+         second that are a risk for people with photosensitive epilepsy. */
+      #frame {
+        display: none;
+        position: fixed;
+        inset: 0;
+        box-sizing: border-box;
+        border: 14px solid #ff1f2e;
+        box-shadow: inset 0 0 44px 8px rgba(255, 31, 46, 0.6);
+        pointer-events: none;
+        animation: blink 1s steps(1, end) infinite;
+      }
+      @keyframes blink {
+        0% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.12;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="frame"></div>
+    <script>
+      (function () {
+        var q = new URLSearchParams(location.search);
+        if (q.get('frame') === '1') document.getElementById('frame').style.display = 'block';
+        if (q.get('sound') !== '1') return;
+
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        var ctx = new Ctx();
+
+        // Two short high beeps, a pause, again — the pattern of an alarm
+        // clock. Scheduled on the audio clock so it stays even.
+        function beep(at, hz) {
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.value = hz;
+          gain.gain.setValueAtTime(0.0001, at);
+          gain.gain.exponentialRampToValueAtTime(0.35, at + 0.01);
+          gain.gain.setValueAtTime(0.35, at + 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(at);
+          osc.stop(at + 0.22);
+        }
+        var next = 0;
+        function schedule() {
+          if (ctx.state !== 'running') {
+            ctx.resume();
+            return;
+          }
+          if (next < ctx.currentTime) next = ctx.currentTime + 0.05;
+          while (next < ctx.currentTime + 1.5) {
+            beep(next, 1046);
+            beep(next + 0.28, 1318);
+            next += 1.0;
+          }
+        }
+        schedule();
+        setInterval(schedule, 400);
+        window.__kinaiAlarm = { ctx: ctx };
+      })();
+    </script>
+  </body>
+</html>

@@ -323,10 +323,11 @@ impl Db {
         source_msg_id: Option<&str>,
         repeat: &str,
         occurrence_local: &str,
+        alarm: &str,
     ) -> Result<Reminder> {
         reminders::create(
             &self.pool, peer_id, thread_id, text, due_at, tz, source_msg_id, repeat,
-            occurrence_local,
+            occurrence_local, alarm,
         )
         .await
     }
