@@ -64,6 +64,10 @@ jobs:
         run: |
           pass=0; fail=0
           for i in $(seq 1 10); do
+            # Every round starts cold: the first run on a fresh machine was
+            # the one that crashed, and what a fresh machine does not have
+            # yet is Windows' spell-checking service process.
+            if taskkill //F //IM MsSpellCheckingHost.exe > /dev/null 2>&1; then echo "round $i: spell-checking service stopped first"; else echo "round $i: spell-checking service was not running"; fi
             if cargo test --lib > "run-$i.log" 2>&1; then
               pass=$((pass+1)); echo "round $i: passed  ($(grep -E '^test result' "run-$i.log" | head -1))"
             else
