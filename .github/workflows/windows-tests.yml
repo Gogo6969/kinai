@@ -71,7 +71,7 @@ jobs:
               pass=$((pass+1)); echo "round $i: passed  ($(grep -E '^test result' "run-$i.log" | head -1))"
             else
               fail=$((fail+1)); echo "round $i: FAILED"
-              grep -E 'STATUS_|exit code|panicked|FAILED|^test result' "run-$i.log" | head -6
+              grep -E -A4 'STATUS_|exit code|panicked|^test result' "run-$i.log" | head -30
               echo "  spelling tests that finished before the end:"
               grep -E '^test spell::' "run-$i.log" | sed 's/^/    /'
             fi
