@@ -332,23 +332,75 @@ mod platform {
 #[cfg(target_os = "windows")]
 mod platform {
     use super::Misspelling;
-    use std::cell::RefCell;
+    use std::mem::ManuallyDrop;
+    use std::sync::{mpsc, OnceLock};
+    use std::time::Duration;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Globalization::{
         ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory, CORRECTIVE_ACTION_NONE,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
+        COINIT_MULTITHREADED,
     };
 
     /// No language detection here: see `mostly_wrong`.
     pub const LANGUAGE_AWARE: bool = false;
 
-    thread_local! {
-        /// One checker per language of the user, made on first use. Empty
-        /// when the spell-checking service knows none of them.
-        static CHECKERS: RefCell<Option<Vec<ISpellChecker>>> = const { RefCell::new(None) };
+    /// Work for the spelling thread.
+    type Job = Box<dyn FnOnce(&[ISpellChecker]) + Send>;
+
+    /// The way to the one thread that talks to Windows' spell checker.
+    /// `None` when that thread could not be started.
+    ///
+    /// Everything goes through this single thread, which never ends and
+    /// never gives its checkers back. The first version kept checkers on
+    /// whichever thread asked, and the Windows test run (every test a
+    /// thread of its own) died with an access violation. Windows' checker
+    /// is not made to be used from many threads at once, nor to be let go
+    /// of while a thread is ending; one lasting thread rules out both.
+    static WORKER: OnceLock<Option<mpsc::Sender<Job>>> = OnceLock::new();
+
+    /// How long a caller waits for the spelling thread before it goes on
+    /// without underlines. The caller can be the window's own thread.
+    const PATIENCE: Duration = Duration::from_secs(3);
+
+    fn worker() -> Option<&'static mpsc::Sender<Job>> {
+        WORKER
+            .get_or_init(|| {
+                let (tx, rx) = mpsc::channel::<Job>();
+                std::thread::Builder::new()
+                    .name("kinai-spell".into())
+                    .spawn(move || {
+                        // One checker per language of the user; empty when
+                        // the spell-checking service knows none of them.
+                        // Never dropped: see WORKER.
+                        let checkers = ManuallyDrop::new(make_checkers());
+                        for job in rx {
+                            job(&checkers);
+                        }
+                    })
+                    .ok()
+                    .map(|_| tx)
+            })
+            .as_ref()
+    }
+
+    /// Run `f` on the spelling thread and wait for its answer; `default`
+    /// when the thread is gone or too slow.
+    fn with_checkers<T: Send + 'static>(
+        default: T,
+        f: impl FnOnce(&[ISpellChecker]) -> T + Send + 'static,
+    ) -> T {
+        let Some(tx) = worker() else { return default };
+        let (back, answer) = mpsc::channel::<T>();
+        let job: Job = Box::new(move |checkers| {
+            let _ = back.send(f(checkers));
+        });
+        if tx.send(job).is_err() {
+            return default;
+        }
+        answer.recv_timeout(PATIENCE).unwrap_or(default)
     }
 
     /// The languages to accept: the user's own language list, then the
@@ -381,10 +433,11 @@ mod platform {
     }
 
     fn make_checkers() -> Vec<ISpellChecker> {
-        // SAFETY: plain COM setup; a second initialisation of the thread
-        // (the UI thread is already an apartment) is reported, not fatal.
+        // SAFETY: plain COM setup on the spelling thread, which belongs to
+        // this module alone and waits on a channel — so it joins the
+        // multithreaded apartment, which needs no message loop.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let factory: ISpellCheckerFactory =
                 match CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER) {
                     Ok(f) => f,
@@ -409,14 +462,6 @@ mod platform {
             }
             out
         }
-    }
-
-    fn with_checkers<T>(f: impl FnOnce(&[ISpellChecker]) -> T) -> T {
-        CHECKERS.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            let list = slot.get_or_insert_with(make_checkers);
-            f(list)
-        })
     }
 
     /// What one checker calls wrong: (start, length) in UTF-16 units.
@@ -449,11 +494,11 @@ mod platform {
     }
 
     pub fn check(text: &str, units: &[u16]) -> Vec<Misspelling> {
-        with_checkers(|checkers| {
+        let h = HSTRING::from(text);
+        let wrong = with_checkers(Vec::new(), move |checkers| {
             let Some((first, rest)) = checkers.split_first() else {
                 return Vec::new();
             };
-            let h = HSTRING::from(text);
             let mut wrong = errors_of(first, &h);
             // Wrong only when every language of the user calls it wrong.
             for other in rest {
@@ -461,22 +506,23 @@ mod platform {
                 wrong.retain(|w| theirs.contains(w));
             }
             wrong
-                .into_iter()
-                .filter(|(s, l)| *l > 0 && s + l <= units.len())
-                .map(|(s, l)| Misspelling {
-                    start: s,
-                    len: l,
-                    word: String::from_utf16_lossy(&units[s..s + l]),
-                })
-                .collect()
-        })
+        });
+        wrong
+            .into_iter()
+            .filter(|(s, l)| *l > 0 && s + l <= units.len())
+            .map(|(s, l)| Misspelling {
+                start: s,
+                len: l,
+                word: String::from_utf16_lossy(&units[s..s + l]),
+            })
+            .collect()
     }
 
     pub fn suggest(text: &str, start: usize, len: usize) -> Vec<String> {
         let units: Vec<u16> = text.encode_utf16().collect();
         let word = String::from_utf16_lossy(&units[start..start + len]);
-        with_checkers(|checkers| {
-            let h = HSTRING::from(word.as_str());
+        let h = HSTRING::from(word.as_str());
+        with_checkers(Vec::new(), move |checkers| {
             let mut out = Vec::new();
             for checker in checkers {
                 // SAFETY: COM calls on interfaces we own; each returned
