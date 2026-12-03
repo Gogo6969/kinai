@@ -5,6 +5,32 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.160] — 2026-12-02
+
+### Added
+
+- **Alarm reminders.** A reminder can now be an alarm: when it is due, a
+  red frame blinks around every screen, on top of all windows, and an
+  alarm tone repeats — one of the two or both. Clicks pass through the
+  frame, so you can keep working under it. There is no time limit: it
+  goes on until you acknowledge or snooze the reminder, in the popup or
+  on another device (it then stops here within about 20 seconds).
+  Ask for it in words, typed or spoken through the microphone button —
+  "remind me in 40 minutes with an alarm to take the cake out" — or say
+  "only blink" or "only sound" for one of the two. Over the reminders
+  API it is the new field `"alarm": "frame" | "sound" | "both"`.
+  An alarm that comes due while the display is asleep rings at once, and
+  the frame is there when the display wakes.
+  Tried on the Mac with one screen; Windows and Linux have not been tried
+  yet, and on Linux the frame depends on what the desktop allows.
+  Telegram shows an alarm reminder as an ordinary reminder message.
+
+### Fixed
+
+- **Spelling help on Windows.** The Windows build of 0.2.159 was never
+  released: its test run crashed. All spell checking on Windows now goes
+  through one lasting thread.
+
 ## [0.2.159] — 2026-11-27
 
 ### Added
