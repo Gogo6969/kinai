@@ -79,4 +79,5 @@ jobs:
       - name: The spelling tests alone, with their output
         if: always()
         shell: bash
-        run: cargo test --lib spell:: -- --nocapture 2>&1 | grep -E 'SPELL TEST|^test spell::|^test result|STATUS_|exit code' || true
+        run: |
+          cargo test --lib spell:: -- --nocapture 2>&1 | grep -E 'SPELL TEST|^test spell::|^test result|STATUS_|exit code' || true
