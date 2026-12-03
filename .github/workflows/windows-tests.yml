@@ -1,0 +1,82 @@
+name: Windows tests
+
+# Runs the library tests on a real Windows machine, several times in a row.
+#
+# Windows-only code cannot be run anywhere else before a release, and a crash
+# that only happens sometimes needs more than one run to show — or to rule
+# out. The release build runs the tests once and quietly, which is how a test
+# process that died three times out of four still got a build on the fourth
+# try.
+#
+# Two jobs, the same steps: the code of this branch, and the last version
+# whose Windows test run crashed, as the yardstick — if that one passes ten
+# times too, this workflow proves nothing.
+#
+# Trigger: push a branch named test/...
+
+on:
+  push:
+    branches: ['test/**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.what }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: this branch
+            ref: ''
+          - what: yardstick v0.2.159
+            ref: v0.2.159
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-tests-${{ matrix.ref }}
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile=false
+
+      - name: Build frontend (needed so tauri::generate_context! macro can compile)
+        run: pnpm --filter kinai-frontend build
+
+      - name: Build the tests
+        run: cargo test --lib --no-run
+
+      - name: Run the library tests 10 times
+        shell: bash
+        run: |
+          pass=0; fail=0
+          for i in $(seq 1 10); do
+            if cargo test --lib > "run-$i.log" 2>&1; then
+              pass=$((pass+1)); echo "round $i: passed  ($(grep -E '^test result' "run-$i.log" | head -1))"
+            else
+              fail=$((fail+1)); echo "round $i: FAILED"
+              grep -E 'STATUS_|exit code|panicked|FAILED|^test result' "run-$i.log" | head -6
+              echo "  spelling tests that finished before the end:"
+              grep -E '^test spell::' "run-$i.log" | sed 's/^/    /'
+            fi
+          done
+          echo "RESULT passed=$pass failed=$fail"
+          [ "$fail" -eq 0 ]
+
+      - name: The spelling tests alone, with their output
+        if: always()
+        shell: bash
+        run: cargo test --lib spell:: -- --nocapture 2>&1 | grep -E 'SPELL TEST|^test spell::|^test result|STATUS_|exit code' || true
