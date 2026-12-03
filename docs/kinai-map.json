@@ -1,22 +1,22 @@
 {
-  "generated_at": "2026-11-28T00:49:08+00:00",
-  "version": "0.2.157",
+  "generated_at": "2026-12-03T04:18:06+00:00",
+  "version": "0.2.160",
   "repo": {
     "name": "KinAI",
     "url": "https://github.com/Gogo6969/kinai",
     "first_commit": "2026-05-16",
-    "commits": 456,
-    "head": "33d4be7"
+    "commits": 465,
+    "head": "02935b9"
   },
   "totals": {
-    "rust_files": 76,
-    "rust_lines": 41564,
-    "frontend_files": 39,
-    "frontend_lines": 15179,
-    "unit_tests": 516,
+    "rust_files": 78,
+    "rust_lines": 42921,
+    "frontend_files": 41,
+    "frontend_lines": 15741,
+    "unit_tests": 530,
     "integration_test_files": 21,
-    "releases": 149,
-    "tags": 144
+    "releases": 151,
+    "tags": 146
   },
   "areas": [
     {
@@ -85,6 +85,13 @@
       "tests": 8
     },
     {
+      "path": "src/alarm.rs",
+      "area": "other",
+      "lines": 290,
+      "doc": "The alarm of an alarm reminder: a red frame that blinks around every screen and/or an alarm sound that repeats, until the member reacts to the reminder (acknowledge, snooze, stop) in KinAI's popup.",
+      "tests": 2
+    },
+    {
       "path": "src/attachments.rs",
       "area": "input",
       "lines": 121,
@@ -136,7 +143,7 @@
     {
       "path": "src/commands.rs",
       "area": "entry",
-      "lines": 3569,
+      "lines": 3585,
       "doc": "Tauri command surface — every IPC entrypoint the frontend can call.",
       "tests": 0
     },
@@ -213,14 +220,14 @@
     {
       "path": "src/db/migrate.rs",
       "area": "db",
-      "lines": 438,
+      "lines": 443,
       "doc": "Hand-rolled migrations — kept inline so a fresh user just runs `pnpm tauri dev`.",
       "tests": 0
     },
     {
       "path": "src/db/mod.rs",
       "area": "db",
-      "lines": 450,
+      "lines": 451,
       "doc": "SQLx-backed SQLite layer.",
       "tests": 0
     },
@@ -234,9 +241,9 @@
     {
       "path": "src/db/reminders.rs",
       "area": "db",
-      "lines": 1113,
+      "lines": 1142,
       "doc": "Reminders — per-member timed nudges. A family member sets one by asking KinAI (\"remind me tomorrow at 9 to …\"); the host's scheduler delivers it when due to the member's own devices and Telegram; the member acknowledges or snoozes it…",
-      "tests": 19
+      "tests": 20
     },
     {
       "path": "src/db/reports.rs",
@@ -283,7 +290,7 @@
     {
       "path": "src/lib.rs",
       "area": "entry",
-      "lines": 666,
+      "lines": 671,
       "doc": "KinAI library entrypoint — wires Tauri shell, Axum HTTP/WS server, tray, global hotkey, LLM client, and the never-lose-context pipeline.",
       "tests": 0
     },
@@ -325,7 +332,7 @@
     {
       "path": "src/network/api.rs",
       "area": "network",
-      "lines": 284,
+      "lines": 300,
       "doc": "The reminder HTTP API — the one way in that is not a chat turn.",
       "tests": 0
     },
@@ -409,9 +416,9 @@
     {
       "path": "src/reminders/spec.rs",
       "area": "other",
-      "lines": 796,
+      "lines": 858,
       "doc": "The one place a reminder's text and due-time are checked.",
-      "tests": 25
+      "tests": 26
     },
     {
       "path": "src/reminders.rs",
@@ -426,6 +433,13 @@
       "lines": 2046,
       "doc": "Slash commands — intercepted BEFORE the LLM pipeline so messages starting with /pic, /picHQ, /help, ? skip the chat model entirely and route to native handlers (ComfyUI for image gen, a static command list for help).",
       "tests": 41
+    },
+    {
+      "path": "src/spell.rs",
+      "area": "other",
+      "lines": 875,
+      "doc": "Spell checking for the message box, done by the computer's own spell checker: NSSpellChecker on macOS, the Windows spell-checking service, and the enchant library on Linux (the one the web view itself is built on). Nothing leaves the…",
+      "tests": 9
     },
     {
       "path": "src/stt.rs",
@@ -535,9 +549,9 @@
     {
       "path": "src/tools/registry.rs",
       "area": "tools",
-      "lines": 1064,
+      "lines": 1122,
       "doc": "Tool catalogue — generated dynamically from `ToolSettings` so users can disable tools their model shouldn't be allowed to call.",
-      "tests": 12
+      "tests": 13
     },
     {
       "path": "src/tools/status_phrases.rs",
@@ -620,7 +634,7 @@
     {
       "path": "frontend/src/lib/api.ts",
       "kind": "lib",
-      "lines": 799,
+      "lines": 822,
       "doc": "Pause toggle. When `false` this slot is hidden from slash menus and skipped during message routing. Defaults to `true` for the fast slot, `false` for the deep slot (until the user fills it)."
     },
     {
@@ -638,7 +652,7 @@
     {
       "path": "frontend/src/lib/components/ChatWindow.svelte",
       "kind": "component",
-      "lines": 1145,
+      "lines": 1147,
       "doc": "Status line of the most recent tool for a streaming message, if any."
     },
     {
@@ -662,13 +676,13 @@
     {
       "path": "frontend/src/lib/components/Overlay.svelte",
       "kind": "component",
-      "lines": 602,
+      "lines": 604,
       "doc": "Image / PDF attachments staged for the next overlay send. Mirrors the main ChatWindow's `pendingAttachments` semantics so a user can paste a screenshot into the quick-chat (Cmd+Space) overlay and have it ride along with the prompt, same as in the main window."
     },
     {
       "path": "frontend/src/lib/components/ReminderPopup.svelte",
       "kind": "component",
-      "lines": 461,
+      "lines": 501,
       "doc": "Due-reminder popup — shows one of `app.dueReminders` at a time, with a pager when more than one is waiting. Mounted by `+layout.svelte` next to ChangelogModal so it overlays every route. Each button calls `app.reminderAction`, which re-syncs the list and drops the id from the queue; the queue closes up and the card at the same position takes over, otherwise the popup closes. It used to show `dueRe"
     },
     {
@@ -676,6 +690,12 @@
       "kind": "component",
       "lines": 336,
       "doc": "Reminders that fired and are still waiting — the Calendar badge."
+    },
+    {
+      "path": "frontend/src/lib/components/SpellLayer.svelte",
+      "kind": "component",
+      "lines": 388,
+      "doc": "Spelling help for a message box: a broken underline under each wrong word, and a small popup with the likely correct word when the writer clicks it. The X closes the popup and leaves the word alone from then on. The words come from the computer's own spell checker (api.spellCheck); this component only draws. A <textarea> cannot style parts of its text, so an invisible twin of the text lies exactly"
     },
     {
       "path": "frontend/src/lib/components/ThinkingDots.svelte",
@@ -704,7 +724,7 @@
     {
       "path": "frontend/src/lib/dev-tauri-mock.ts",
       "kind": "lib",
-      "lines": 698,
+      "lines": 729,
       "doc": "DEV-ONLY Tauri IPC mock. When the frontend runs in a plain browser (`pnpm dev` + localhost:1420, no Tauri shell), `window.__TAURI_INTERNALS__` doesn't exist and every invoke() rejects — the UI is untestable outside the app. This module installs a minimal in-memory backend so the whole UI (most importantly the /setup wizard) can be driven end-to-end in a browser: config mutations persist for the se"
     },
     {
@@ -740,8 +760,14 @@
     {
       "path": "frontend/src/lib/reminders.ts",
       "kind": "lib",
-      "lines": 183,
+      "lines": 196,
       "doc": "Pure helpers for the reminders UI (Calendar panel + due popup). Everything here works on `due_local` (\"YYYY-MM-DDTHH:MM\" in the zone the member set the reminder in) — never on `due_at`, which is the UTC instant the host's scheduler fires on and must not be re-rendered through the device's zone."
+    },
+    {
+      "path": "frontend/src/lib/spellcheck.ts",
+      "kind": "lib",
+      "lines": 63,
+      "doc": "Helpers for the spelling underlines of a message box (SpellLayer.svelte)."
     },
     {
       "path": "frontend/src/lib/stores/app.svelte.ts",
@@ -1327,6 +1353,40 @@
     ]
   },
   "history": [
+    {
+      "version": "0.2.160",
+      "date": "2026-12-02",
+      "sections": {
+        "Added": [
+          {
+            "title": "Alarm reminders.",
+            "detail": "A reminder can now be an alarm: when it is due, a red frame blinks around every screen, on top of all windows, and an alarm tone repeats — one of the two or both. Clicks pass through the frame, so you can keep working under it. There is no time limit: it goes on until you acknowledge or snooze the reminder, in the popup or on another device (it then stops here within about 20 seconds). Ask for it in words, typed or spoken through the microphone button — \"remind me in 40 minutes with an alarm to take the cake out\" — or say \"only blink\" or \"only sound\" for one of the two. Over the reminders API it is the new field `\"alarm\": \"frame\" | \"sound\" | \"both\"`. An alarm that comes due while the display is asleep rings at once, and the frame is there when the display wakes. Tried on the Mac with one screen; Windows and Linux have not been tried yet, and on Linux the frame depends on what the desktop allows. Telegram shows an alarm reminder as an ordinary reminder message."
+          }
+        ],
+        "Fixed": [
+          {
+            "title": "Spelling help on Windows.",
+            "detail": "The Windows build of 0.2.159 was never released: its test run crashed. All spell checking on Windows now goes through one lasting thread."
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.2.159",
+      "date": "2026-11-27",
+      "sections": {
+        "Added": [
+          {
+            "title": "Spelling help in the message box.",
+            "detail": "A word that looks wrong gets a broken red underline. Click the word and a small popup shows the likely correct spellings; click one to use it. The X closes the popup and leaves the word as it is — it is then not underlined again on that device. The word you are typing is left alone until you move on or pause for a moment. KinAI asks the spell checker that is built into the computer, so nothing you type leaves the device and the languages are the ones that computer knows. Commands, links, file names and abbreviations are never underlined. Works in the chat window and the quick-chat overlay. Tried on the Mac; on Windows and Linux it depends on the spell checker and dictionaries installed there — without one, nothing is underlined."
+          },
+          {
+            "title": "0.2.158 was an early build of this that was never released: in a short sentence with several wrong words it found only o",
+            "detail": ""
+          }
+        ]
+      }
+    },
     {
       "version": "0.2.157",
       "date": "2026-11-27",
@@ -4320,6 +4380,14 @@
     }
   ],
   "tags": [
+    {
+      "tag": "v0.2.160",
+      "date": "2026-12-02"
+    },
+    {
+      "tag": "v0.2.159",
+      "date": "2026-11-27"
+    },
     {
       "tag": "v0.2.157",
       "date": "2026-11-27"
