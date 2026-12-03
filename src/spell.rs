@@ -363,7 +363,13 @@ mod platform {
 
     /// How long a caller waits for the spelling thread before it goes on
     /// without underlines. The caller can be the window's own thread.
+    #[cfg(not(test))]
     const PATIENCE: Duration = Duration::from_secs(3);
+    /// In a test run several hundred tests share a small, busy machine, and
+    /// the checker's first answer can take longer than a person would wait;
+    /// a test must not mistake "slow" for "no suggestion".
+    #[cfg(test)]
+    const PATIENCE: Duration = Duration::from_secs(120);
 
     fn worker() -> Option<&'static mpsc::Sender<Job>> {
         WORKER
