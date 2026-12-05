@@ -76,11 +76,12 @@ async fn a_family_device_can_list_act_on_and_receive_reminders() {
         .await
         .expect("send hello");
     let advertised = wait_for(&mut source, 10, |e| match e {
-        Envelope::Welcome { host_reminders, .. } => Some(host_reminders),
+        Envelope::Welcome { host_reminders, host_alarm_edit, .. } => Some(host_reminders && host_alarm_edit),
         _ => None,
     })
     .await;
-    assert!(advertised, "host must advertise host_reminders");
+    assert!(advertised, "host must advertise host_reminders and host_alarm_edit");
+    println!("[welcome] host_alarm_edit=true");
 
     // The Hello's zone reached the peers table.
     let stored = db.peer_tz(&peer).await.unwrap();
@@ -123,6 +124,21 @@ async fn a_family_device_can_list_act_on_and_receive_reminders() {
         snooze_minutes: minutes,
         alarm: String::new(),
     };
+    for (kind, want_ok, want) in [("sound", true, "sound"), ("siren", false, ""), ("both", true, "both"), ("", true, "")] {
+        let e = Envelope::ReminderAction { id: r.id.clone(), action: "alarm".into(), snooze_minutes: 0, alarm: kind.into() };
+        sink.send(WsMessage::Text(serde_json::to_string(&e).unwrap().into())).await.unwrap();
+        let (ok, msg, row) = wait_for(&mut source, 15, |e| match e {
+            Envelope::ReminderActionAck { id, ok, message, reminder } if id == r.id => Some((ok, message, reminder)),
+            _ => None,
+        })
+        .await;
+        println!("[ws alarm {kind:?}] ok={ok} message={msg:?} stored={:?}", row.as_ref().map(|x| x.alarm.clone()));
+        assert_eq!(ok, want_ok, "alarm {kind:?}: {msg}");
+        if want_ok {
+            assert_eq!(row.expect("row").alarm, want);
+            assert_eq!(db.get_reminder(&peer, &r.id).await.unwrap().unwrap().alarm, want);
+        }
+    }
     sink.send(WsMessage::Text(serde_json::to_string(&act(&r.id, "snooze", 10)).unwrap().into()))
         .await
         .unwrap();
@@ -152,6 +168,16 @@ async fn a_family_device_can_list_act_on_and_receive_reminders() {
     .await;
     assert!(ok);
     assert_eq!(done.expect("ack returns the row").status, "done");
+
+    let e = Envelope::ReminderAction { id: r.id.clone(), action: "alarm".into(), snooze_minutes: 0, alarm: "sound".into() };
+    sink.send(WsMessage::Text(serde_json::to_string(&e).unwrap().into())).await.unwrap();
+    let (ok, msg) = wait_for(&mut source, 15, |e| match e {
+        Envelope::ReminderActionAck { id, ok, message, .. } if id == r.id => Some((ok, message)),
+        _ => None,
+    })
+    .await;
+    println!("[ws alarm on a finished reminder] ok={ok} message={msg:?}");
+    assert!(!ok);
 
     // 5. Delete → gone from the host.
     sink.send(WsMessage::Text(serde_json::to_string(&act(&r.id, "delete", 0)).unwrap().into()))
