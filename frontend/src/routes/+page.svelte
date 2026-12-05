@@ -2,6 +2,7 @@
   import { app } from '$lib/stores/app.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import ChatWindow from '$lib/components/ChatWindow.svelte';
+  import AlarmHistory from '$lib/components/AlarmHistory.svelte';
   import Logo from '$lib/components/Logo.svelte';
   import UpdateBanner from '$lib/components/UpdateBanner.svelte';
   import { goto } from '$app/navigation';
@@ -73,8 +74,11 @@
     <UpdateBanner />
     <div class="flex-1 flex min-h-0">
       <Sidebar />
-      <div class="flex-1 min-w-0">
+      <!-- `relative` anchors the alarm list's arrow to the chat's top
+           right corner. -->
+      <div class="flex-1 min-w-0 relative">
         <ChatWindow />
+        <AlarmHistory />
       </div>
     </div>
   </main>

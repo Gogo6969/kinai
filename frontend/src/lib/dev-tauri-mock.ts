@@ -127,6 +127,29 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       host_reports: true,
       host_thread_ops: true,
     };
+  } else if (scenario === 'client-reminders' || scenario === 'client-reminders-old-host') {
+    // A CLIENT whose host keeps reminders. With `client-reminders` the
+    // host can also change an existing reminder's alarm (0.2.161+); with
+    // `client-reminders-old-host` it cannot, and the alarm switch must be
+    // absent rather than a control that can only fail. The alarm list is
+    // there in both: reading alarms needs nothing new from the host.
+    cfg.mode = 'client';
+    cfg.setup_completed = true;
+    stats.client_connected = true;
+    stats.host_info = {
+      family_name: 'Mock Family',
+      host_version: scenario === 'client-reminders' ? 'dev-mock' : '0.2.160',
+      host_model: 'mock-fast-20b',
+      host_search_engine: 'exa',
+      host_vision: 'off',
+      host_telegram_bot: '',
+      host_slots: [{ slug: 'fast', model: 'mock-fast-20b', alive: true }],
+      host_fact_check: false,
+      host_reports: true,
+      host_thread_ops: true,
+      host_reminders: true,
+      host_alarm_edit: scenario === 'client-reminders',
+    };
   } else if (scenario === 'client-old-host') {
     // A client connected to a host that predates a capability (here:
     // reports). Everything version-gated must degrade to hidden, never
@@ -302,6 +325,26 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       }
     },
     reminder_action: () => null,
+    // The alarm switch: change the fixture row and hand it back, the way
+    // the host does. A finished reminder is refused, as on the host.
+    set_reminder_alarm: (a) => {
+      let rows = w.__mockReminders;
+      if (!rows) {
+        try {
+          rows = JSON.parse(localStorage.getItem('__mockReminders') ?? '[]');
+        } catch {
+          rows = [];
+        }
+      }
+      const row = (rows ?? []).find((r: { id: string }) => r.id === a?.id);
+      if (!row || row.status === 'done' || row.status === 'cancelled') {
+        throw 'That reminder is already done, so its alarm cannot be changed.';
+      }
+      row.alarm = a?.alarm ?? '';
+      w.__mockReminders = rows;
+      (w.__mockAlarmEdits ??= []).push({ id: a?.id, alarm: row.alarm });
+      return { ...row };
+    },
     // The alarm windows are native; in a browser the wish is only recorded
     // so a test can read what the screens would be showing.
     set_alarm: (a) => {

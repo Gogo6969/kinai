@@ -347,6 +347,9 @@ export interface HostInfo {
   /** Host applies a client's own-prompt delete (0.2.139+). Absent/false
    *  on older hosts — the delete action stays hidden rather than hanging. */
   host_message_delete?: boolean;
+  /** Host changes the alarm of an existing reminder (0.2.161+). Absent/false
+   *  on older hosts — the alarm switch stays hidden on client peers. */
+  host_alarm_edit?: boolean;
 }
 
 /** An answer a family member flagged with the Report button. The host
@@ -364,6 +367,9 @@ export interface Report {
   created_at: string;
   reviewed_at: string | null;
 }
+
+/** How a reminder announces itself beyond the popup; `''` is no alarm. */
+export type AlarmKind = '' | 'frame' | 'sound' | 'both';
 
 /** A reminder a family member set through KinAI ("Remind me tomorrow at
  *  9 to…"). Show `due_local` (already in the member's own zone); `due_at`
@@ -710,6 +716,11 @@ export const api = {
     snoozeMinutes?: number
   ) =>
     invoke<Reminder | null>('reminder_action', { id, action, snoozeMinutes: snoozeMinutes ?? 0 }),
+  /** Change how an open reminder announces itself: a blinking red frame,
+   *  an alarm sound, both, or `''` for the popup only. Resolves with the
+   *  updated row; a finished reminder is refused. */
+  setReminderAlarm: (id: string, alarm: AlarmKind) =>
+    invoke<Reminder>('set_reminder_alarm', { id, alarm }),
 
   runtimeStats: () => invoke<RuntimeStats>('runtime_stats'),
   /** Liveness of the host's ACTIVE model slots (label -> alive), served

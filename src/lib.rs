@@ -157,6 +157,9 @@ pub struct HostInfo {
     /// Host applies a client's own-prompt delete (0.2.139+) — gates the
     /// delete action on client peers.
     pub host_message_delete: bool,
+    /// Host changes the alarm of an existing reminder (0.2.161+) — gates
+    /// the alarm switch on client peers.
+    pub host_alarm_edit: bool,
 }
 
 pub type SharedState = Arc<AppState>;
@@ -448,6 +451,7 @@ pub fn run() {
             commands::clear_user_facts,
             commands::list_reminders,
             commands::reminder_action,
+            commands::set_reminder_alarm,
             commands::set_tts_config,
             commands::tts_supported,
             commands::set_stt_config,

@@ -424,6 +424,16 @@ impl Db {
         reminders::apply_action(&self.pool, peer_id, id, action, snooze_minutes).await
     }
 
+    /// Change a live reminder's alarm. `None` = not this member's, or done.
+    pub async fn set_reminder_alarm(
+        &self,
+        peer_id: &str,
+        id: &str,
+        alarm: crate::reminders::spec::Alarm,
+    ) -> Result<Option<Reminder>> {
+        reminders::set_alarm(&self.pool, peer_id, id, alarm).await
+    }
+
     // ---- Peers (device identities) ----
 
     pub async fn upsert_peer_on_connect(

@@ -1765,6 +1765,7 @@ async fn client_reminder_action(
     id: &str,
     action: &str,
     snooze_minutes: u32,
+    alarm: &str,
 ) -> Result<Option<db::Reminder>> {
     let host_ok = state
         .stats
@@ -1793,6 +1794,7 @@ async fn client_reminder_action(
         id: id.to_string(),
         action: action.to_string(),
         snooze_minutes,
+        alarm: alarm.to_string(),
     };
     if tx.send(envelope).is_err() {
         state.net.lock().await.reminder_action_pending.remove(id);
@@ -1831,13 +1833,50 @@ pub async fn reminder_action(
 ) -> Result<Option<db::Reminder>> {
     let minutes = snooze_minutes.unwrap_or(0);
     if matches!(state.config.read().mode, Mode::Client) {
-        return client_reminder_action(&state, &id, &action, minutes).await;
+        return client_reminder_action(&state, &id, &action, minutes, "").await;
     }
     state
         .db
         .apply_reminder_action(db::HOST_PEER, &id, &action, minutes)
         .await
         .map_err(err)
+}
+
+/// The alarm switch in the popup, on the Calendar page and in the alarm
+/// list: `alarm` is "frame", "sound", "both", or "" to take it off. Only a
+/// reminder that is still open can be changed. Returns the updated row.
+#[tauri::command]
+pub async fn set_reminder_alarm(
+    state: tauri::State<'_, SharedState>,
+    id: String,
+    alarm: String,
+) -> Result<db::Reminder> {
+    let kind = crate::reminders::spec::Alarm::parse(&alarm)
+        .ok_or_else(|| "The alarm must be frame, sound, both or off.".to_string())?;
+    if matches!(state.config.read().mode, Mode::Client) {
+        let host_ok = state
+            .stats
+            .read()
+            .host_info
+            .as_ref()
+            .map(|h| h.host_alarm_edit)
+            .unwrap_or(false);
+        if !host_ok {
+            return Err(
+                "Your family's KinAI host needs updating before an alarm can be changed from this device."
+                    .into(),
+            );
+        }
+        return client_reminder_action(&state, &id, "alarm", 0, kind.as_str())
+            .await?
+            .ok_or_else(|| "The host did not send the reminder back.".to_string());
+    }
+    state
+        .db
+        .set_reminder_alarm(db::HOST_PEER, &id, kind)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "That reminder is already done, so its alarm cannot be changed.".to_string())
 }
 
 #[tauri::command]

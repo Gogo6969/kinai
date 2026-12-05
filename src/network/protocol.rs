@@ -114,6 +114,10 @@ pub enum Envelope {
         /// delete action on client peers so it never hangs against an older host.
         #[serde(default)]
         host_message_delete: bool,
+        /// Host changes the alarm of an existing reminder (0.2.161+) —
+        /// gates the alarm switch on client peers.
+        #[serde(default)]
+        host_alarm_edit: bool,
     },
     /// Client → Host: please mint a pairing token for me (the requesting
     /// client peer). The host responds with `TelegramPair`. No payload —
@@ -321,13 +325,19 @@ pub enum Envelope {
     Reminders {
         items: Vec<crate::db::Reminder>,
     },
-    /// Client → Host: `action` is "ack", "snooze" or "delete";
-    /// `snooze_minutes` only matters for "snooze" (0 = default 10).
+    /// Client → Host: `action` is "ack", "snooze", "stop", "delete" or
+    /// "alarm"; `snooze_minutes` only matters for "snooze" (0 = default
+    /// 10), `alarm` only for "alarm" ("frame", "sound", "both", or "" to
+    /// take the alarm off — 0.2.161+, gated on `Welcome.host_alarm_edit`).
+    /// An older host ignores the field and refuses the unknown action
+    /// with an ordinary `ReminderActionAck`, so nothing hangs.
     ReminderAction {
         id: String,
         action: String,
         #[serde(default)]
         snooze_minutes: u32,
+        #[serde(default)]
+        alarm: String,
     },
     /// Host → Client: outcome of a `ReminderAction`. `reminder` is the
     /// updated row, or None after a delete or on failure.

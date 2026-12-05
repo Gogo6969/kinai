@@ -3,7 +3,8 @@
   import type { Reminder } from '$lib/api';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { Check, Clock, Link as LinkIcon, MessageSquare, RefreshCw, Repeat2, Trash2, Search, X } from '@lucide/svelte';
+  import { Bell, Check, Clock, Link as LinkIcon, MessageSquare, RefreshCw, Repeat2, Trash2, Search, X } from '@lucide/svelte';
+  import AlarmSwitch from '$lib/components/AlarmSwitch.svelte';
   import {
     dayLabel,
     dayOf,
@@ -272,8 +273,18 @@
               +{parts.links.length - 2} more link{parts.links.length > 3 ? 's' : ''}
             </p>
           {/if}
+          <!-- A finished reminder keeps a quiet note that it had an alarm;
+               an open one has the switch, with the row's other actions. -->
+          {#if r.status === 'done' && r.alarm}
+            <p class="mt-1.5 flex items-center gap-1 text-[11px] text-white/40">
+              <Bell size={11} aria-hidden="true" /> had an alarm
+            </p>
+          {/if}
         </div>
-        <div class="flex items-center gap-2 shrink-0 ml-auto">
+        <div class="flex flex-wrap items-center justify-end gap-2 ml-auto">
+          <!-- Renders nothing for a finished reminder, or on a family
+               device whose host cannot change an alarm yet. -->
+          <AlarmSwitch reminder={r} />
           {#if r.status === 'fired'}
             <span class="kin-badge !bg-amber-400/20 !text-amber-200 shrink-0">due now</span>
           {:else if r.status === 'done' && !r.repeat}

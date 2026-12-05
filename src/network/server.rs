@@ -616,6 +616,7 @@ async fn run_socket(s: AxumState, socket: WebSocket) -> anyhow::Result<()> {
         host_thread_ops: true,
         host_reminders: true,
         host_message_delete: true,
+        host_alarm_edit: true,
     });
 
     let writer = tokio::spawn(async move {
@@ -803,15 +804,29 @@ async fn dispatch(
             id,
             action,
             snooze_minutes,
+            alarm,
         } => {
             // Never `?` out of here: the popup on the device is waiting
             // for THIS ack, and a generic Error frame can't be correlated.
-            let (ok, message, reminder) = match s
-                .app
-                .db
-                .apply_reminder_action(context_peer, &id, &action, snooze_minutes)
-                .await
-            {
+            let outcome = if action == "alarm" {
+                // Changing how a reminder announces itself is not one of
+                // the store's verbs: it moves neither the time nor the
+                // status. An unknown word is refused, never read as "off".
+                match crate::reminders::spec::Alarm::parse(&alarm) {
+                    None => Err(anyhow::anyhow!("unknown alarm kind")),
+                    Some(kind) => match s.app.db.set_reminder_alarm(context_peer, &id, kind).await {
+                        Ok(Some(r)) => Ok(Some(r)),
+                        Ok(None) => Err(anyhow::anyhow!("not a live reminder of this member")),
+                        Err(e) => Err(e),
+                    },
+                }
+            } else {
+                s.app
+                    .db
+                    .apply_reminder_action(context_peer, &id, &action, snooze_minutes)
+                    .await
+            };
+            let (ok, message, reminder) = match outcome {
                 Ok(r) => (true, "Reminder updated.".to_string(), r),
                 Err(e) => {
                     tracing::warn!(id = %id, "reminder action failed: {e:#}");

@@ -571,6 +571,35 @@ pub async fn delete(pool: &SqlitePool, peer_id: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Change how a live reminder announces itself: "", "frame", "sound" or
+/// "both" (`reminders::spec::Alarm`). `Ok(None)` when the row is not this
+/// member's or is already finished — an alarm on history rings for nobody.
+///
+/// Nothing else about the row moves: not the time, not the status. A
+/// reminder that is already due keeps waiting in its popup, and the popup
+/// starts or stops the frame and the sound when it next reads the row.
+pub async fn set_alarm(
+    pool: &SqlitePool,
+    peer_id: &str,
+    id: &str,
+    alarm: crate::reminders::spec::Alarm,
+) -> Result<Option<Reminder>> {
+    let r = sqlx::query(
+        "UPDATE reminders SET alarm = ?1, updated_at = ?2
+         WHERE id = ?3 AND peer_id = ?4 AND status IN ('scheduled', 'firing', 'fired')",
+    )
+    .bind(alarm.as_str())
+    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .bind(peer_id)
+    .execute(pool)
+    .await?;
+    if r.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get(pool, peer_id, id).await
+}
+
 /// The one entry point the popup, the Calendar and the client protocol all
 /// go through. `Ok(None)` after a delete; `Err` for an unknown id, a
 /// finished row, or a bad action — the caller turns that into an honest
@@ -1030,6 +1059,41 @@ mod tests {
         assert_eq!(done.status, STATUS_DONE);
         assert!(apply_action(&pool, "ALICE", &r.id, "delete", 0).await.unwrap().is_none());
         assert!(get(&pool, "ALICE", &r.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_alarm_can_be_changed_only_on_a_live_reminder_of_ones_own() {
+        use crate::reminders::spec::Alarm;
+        let pool = fresh_pool().await;
+        let r = seed(&pool, "ALICE", "water the plants", at(Duration::minutes(30))).await;
+        assert_eq!(r.alarm, "");
+
+        // Somebody else's key changes nothing.
+        assert!(set_alarm(&pool, "BOB", &r.id, Alarm::Both).await.unwrap().is_none());
+        assert_eq!(get(&pool, "ALICE", &r.id).await.unwrap().unwrap().alarm, "");
+
+        // On, changed, and off again — the time and the status stay put.
+        let on = set_alarm(&pool, "ALICE", &r.id, Alarm::Sound).await.unwrap().unwrap();
+        assert_eq!(on.alarm, "sound");
+        assert_eq!(on.due_at, r.due_at);
+        assert_eq!(on.status, STATUS_SCHEDULED);
+        let both = set_alarm(&pool, "ALICE", &r.id, Alarm::Both).await.unwrap().unwrap();
+        assert_eq!(both.alarm, "both");
+        let off = set_alarm(&pool, "ALICE", &r.id, Alarm::None).await.unwrap().unwrap();
+        assert_eq!(off.alarm, "");
+
+        // A reminder that is due right now can still get one.
+        let due = seed(&pool, "ALICE", "call the plumber", at(Duration::minutes(-1))).await;
+        lease_due(&pool, Utc::now()).await.unwrap();
+        assert!(mark_fired(&pool, "ALICE", &due.id).await.unwrap());
+        let ringing = set_alarm(&pool, "ALICE", &due.id, Alarm::Frame).await.unwrap().unwrap();
+        assert_eq!(ringing.alarm, "frame");
+        assert_eq!(ringing.status, "fired");
+
+        // A finished one cannot: it would ring for nobody.
+        apply_action(&pool, "ALICE", &due.id, "ack", 0).await.unwrap();
+        assert!(set_alarm(&pool, "ALICE", &due.id, Alarm::Both).await.unwrap().is_none());
+        assert_eq!(get(&pool, "ALICE", &due.id).await.unwrap().unwrap().alarm, "frame");
     }
 
     #[tokio::test]

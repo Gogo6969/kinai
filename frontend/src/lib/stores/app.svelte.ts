@@ -10,6 +10,7 @@ import {
   type SearchHit,
   type Report,
   type Reminder,
+  type AlarmKind,
   type TurnMetrics,
 } from '$lib/api';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -129,6 +130,8 @@ class AppStore {
     host_reminders?: boolean;
     /** Host applies a client's own-prompt delete (0.2.139+). */
     host_message_delete?: boolean;
+    /** Host changes the alarm of an existing reminder (0.2.161+). */
+    host_alarm_edit?: boolean;
   } | null>(null);
   /** mDNS-discovered KinAI hosts on the local network. Kept at the store
    *  level (not inside /client/+page.svelte) because the discovery event
@@ -621,8 +624,14 @@ class AppStore {
       // while the popup showed one card — now that the card counts them
       // out loud, a stale row is a number that lies and an arrow onto a
       // reminder that answers "not yours to act on, or already done".
-      const live = new Set(fired.map((r) => r.id));
-      this.dueReminders = this.dueReminders.filter((r) => live.has(r.id));
+      //
+      // What stays is replaced by the row just read, in its place: the
+      // alarm of a waiting reminder can be changed from another device or
+      // through the API, and the popup rings by what its rows say.
+      const live = new Map(fired.map((r) => [r.id, r]));
+      this.dueReminders = this.dueReminders
+        .filter((r) => live.has(r.id))
+        .map((r) => live.get(r.id) ?? r);
       this.queueDueReminders(fired);
     } catch (e) {
       console.warn('reminders', e);
@@ -646,6 +655,22 @@ class AppStore {
       // acknowledgement was lost when it was not.
       await this.loadReminders();
     }
+  }
+
+  /** Whether this window can change the alarm of an existing reminder:
+   *  always on the host; on a family device only once its host can. */
+  get canEditAlarm(): boolean {
+    return this.config?.mode === 'host' || this.hostInfo?.host_alarm_edit === true;
+  }
+
+  /** Turn the alarm of an open reminder on, off, or to another kind. The
+   *  row is replaced where it stands — in the list and in the popup's
+   *  queue — so nothing jumps, and a reminder that is waiting right now
+   *  starts or stops its frame and sound at once. */
+  async setReminderAlarm(id: string, alarm: AlarmKind) {
+    const updated = await api.setReminderAlarm(id, alarm);
+    this.reminders = this.reminders.map((r) => (r.id === id ? updated : r));
+    this.dueReminders = this.dueReminders.map((r) => (r.id === id ? updated : r));
   }
 
   /** Open the conversation a reminder was set in, and flash the message

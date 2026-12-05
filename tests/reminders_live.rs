@@ -121,6 +121,7 @@ async fn a_family_device_can_list_act_on_and_receive_reminders() {
         id: id.to_string(),
         action: action.to_string(),
         snooze_minutes: minutes,
+        alarm: String::new(),
     };
     sink.send(WsMessage::Text(serde_json::to_string(&act(&r.id, "snooze", 10)).unwrap().into()))
         .await

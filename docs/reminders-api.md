@@ -90,6 +90,7 @@ curl -X POST http://HOST:4847/v1/reminders/$ID/action \
 | `snooze` | come back in `snooze_minutes` (default 10). Never moves a repeating series. |
 | `stop` | end a repeating series. Different from `ack`. |
 | `delete` | remove the row entirely. Idempotent. |
+| `alarm` | change how an open reminder announces itself: send `"alarm"` with it — `frame`, `sound`, `both`, or `off`. Nothing else about the reminder changes. |
 
 Note `cancel` is **not** a verb here — the one that removes a row is
 `delete`, and the one that ends a series is `stop`.
@@ -112,7 +113,7 @@ the sentence is for a human reading a log.
 | `no_when` | neither `in_minutes` nor `due_local` |
 | `ambiguous_when` | both of them |
 | `bad_repeat` | not one of the four words |
-| `bad_alarm` | not `frame`, `sound` or `both` |
+| `bad_alarm` | not `frame`, `sound` or `both` (on an `alarm` action also `off`); or an `alarm` action that names no alarm at all |
 
 These codes are an API surface. Changing one is a breaking change.
 
@@ -160,6 +161,31 @@ curl -X POST "$HOST/v1/reminders" -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{"text":"take the cake out of the oven","in_minutes":40,"alarm":"both"}'
 ```
+
+### Changing the alarm of a reminder that already exists
+
+An open reminder — still to come, or waiting for an answer right now — can
+get an alarm, another kind of alarm, or lose it:
+
+```sh
+curl -X POST "$HOST/v1/reminders/$ID/action" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"alarm","alarm":"sound"}'
+```
+
+`"alarm"` is `frame`, `sound`, `both` or `off`, and it has to be there: an
+`alarm` action without it is a `422 bad_alarm`, never a silent "off". The
+answer carries the updated reminder. A reminder that is finished, or an id
+that is not yours, is a `404 no_such_reminder`.
+
+On a reminder that is waiting right now the change is heard and seen
+within about 20 seconds on every computer showing it: `sound` starts the
+ringing, `off` ends it without answering the reminder.
+
+In the app the same switch — Off, Frame, Sound, Both — is in the reminder's
+popup, on its row of the Calendar page, and in the alarm list behind the
+small arrow at the top right of the chat. That list shows every alarm
+reminder, the finished ones struck through.
 
 In a chat the same thing is asked for in words, typed or spoken through the
 microphone button: "remind me in 40 minutes **with an alarm** to take the cake

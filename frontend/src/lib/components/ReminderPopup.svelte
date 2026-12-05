@@ -35,6 +35,7 @@
   import { app } from '$lib/stores/app.svelte';
   import { api } from '$lib/api';
   import { alarmWish } from '$lib/reminders';
+  import AlarmSwitch from './AlarmSwitch.svelte';
   import {
     dayLabel,
     dayOf,
@@ -74,12 +75,14 @@
   });
   const alarmOn = $derived(wish !== '');
   // An alarm has no time limit, so it must also stop when the reminder was
-  // answered somewhere else (another device, Telegram, the API). This
-  // window only learns that by asking; while an alarm is on it asks every
-  // 20 seconds, and `loadReminders` drops what the host no longer holds
-  // as due.
+  // answered somewhere else (another device, Telegram, the API) — and it
+  // must START when an alarm is added there to a reminder already waiting
+  // here. This window only learns either by asking; while the popup is up
+  // it asks every 20 seconds, and `loadReminders` drops what the host no
+  // longer holds as due and refreshes the rows it keeps.
+  const waiting = $derived(total > 0);
   $effect(() => {
-    if (!alarmOn) return;
+    if (!waiting) return;
     const id = setInterval(() => void app.loadReminders(), 20_000);
     return () => clearInterval(id);
   });
@@ -330,11 +333,22 @@
 
       </div>
 
-      {#if alarmOn}
-        <p class="px-5 pt-3 -mb-1 text-[12px] text-white/50">
-          The alarm stops when you snooze or acknowledge{total > 1 ? ' every alarm reminder' : ''}.
-        </p>
-      {/if}
+      <!-- The alarm of THIS reminder. Changing it here acts at once: the
+           reminder is waiting right now, so Sound starts ringing and Off
+           falls silent without deciding anything about the reminder. -->
+      <div class="px-5 pt-3 -mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <AlarmSwitch reminder={current} />
+        {#if alarmOn}
+          <p class="kin-rem-hint text-[12px]">
+            {#if current.alarm}
+              The alarm stops when you snooze or acknowledge{total > 1 ? ' every alarm reminder' : ''}.
+            {:else}
+              <!-- This card says Off and something is still ringing: say why. -->
+              Another reminder waiting here has an alarm. It stops when you snooze or acknowledge that one.
+            {/if}
+          </p>
+        {/if}
+      </div>
       <footer class="px-5 pt-4 pb-4 flex items-center gap-2">
         <div
           class="kin-rem-inset flex gap-1 rounded-lg p-[3px]"
@@ -463,6 +477,12 @@
   :global(html.light) .kin-rem-alarm {
     background: rgba(220, 20, 40, 0.12);
     color: #b3121f;
+  }
+  .kin-rem-hint {
+    @apply text-ink-50/50;
+  }
+  :global(html.light) .kin-rem-hint {
+    @apply text-ink-900/55;
   }
   .kin-rem-late {
     @apply text-amber-300 bg-amber-400/15;

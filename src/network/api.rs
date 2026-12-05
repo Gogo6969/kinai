@@ -243,11 +243,15 @@ pub async fn list(State(s): State<AxumState>, headers: HeaderMap) -> ApiResult<V
 
 #[derive(Deserialize)]
 pub struct ActionBody {
-    /// `ack`, `snooze` or `delete`.
+    /// `ack`, `snooze`, `stop`, `delete` or `alarm`.
     action: String,
     /// Only meaningful for `snooze`; 0 means the default.
     #[serde(default)]
     snooze_minutes: u32,
+    /// Only meaningful for `alarm`, and then required: `frame`, `sound`,
+    /// `both`, or `off` to take the alarm away.
+    #[serde(default)]
+    alarm: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -269,12 +273,40 @@ pub async fn action(
     // Reject unknown verbs here rather than letting the store's catch-all
     // surface as a 500. Note "cancel" is NOT one of them, however natural
     // it sounds — the store calls that "delete".
-    if !matches!(body.action.as_str(), "ack" | "snooze" | "delete" | "stop") {
+    if !matches!(body.action.as_str(), "ack" | "snooze" | "delete" | "stop" | "alarm") {
         return Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_action",
-            "action must be ack, snooze, stop or delete",
+            "action must be ack, snooze, stop, delete or alarm",
         ));
+    }
+
+    // Changing the alarm of a reminder that already exists. The value has
+    // to be SAID: a missing `alarm` is refused rather than read as "off",
+    // because a script that forgot the field would otherwise silence an
+    // alarm somebody is counting on. Nothing else about the reminder moves.
+    if body.action == "alarm" {
+        let kind = said_alarm(body.alarm.as_deref())
+            .ok_or_else(|| {
+                err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "bad_alarm",
+                    "send alarm: frame, sound, both or off",
+                )
+            })?;
+        let updated = s.app.db.set_reminder_alarm(peer, &id, kind).await.map_err(|e| {
+            tracing::error!("reminder api: alarm change failed: {e}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", "could not apply that")
+        })?;
+        let Some(updated) = updated else {
+            return Err(err(
+                StatusCode::NOT_FOUND,
+                "no_such_reminder",
+                "no open reminder with that id — a finished reminder cannot get an alarm",
+            ));
+        };
+        tracing::info!(id = %id, peer = %peer, alarm = %kind.as_str(), "reminder api: alarm changed");
+        return Ok((StatusCode::OK, Json(ActionResult { reminder: Some(updated) })));
     }
 
     let updated = s
@@ -296,4 +328,30 @@ pub async fn action(
 
     tracing::info!(id = %id, peer = %peer, action = %body.action, "reminder api: action");
     Ok((StatusCode::OK, Json(ActionResult { reminder: updated })))
+}
+
+/// The alarm an `alarm` action names, or `None` when it names none: the
+/// field is missing, empty, or not a word `spec::Alarm` knows. "off" and
+/// "none" are words and mean no alarm; silence is not.
+fn said_alarm(alarm: Option<&str>) -> Option<spec::Alarm> {
+    alarm.filter(|a| !a.trim().is_empty()).and_then(spec::Alarm::parse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_alarm_change_must_say_which_alarm() {
+        assert_eq!(said_alarm(Some("sound")), Some(spec::Alarm::Sound));
+        assert_eq!(said_alarm(Some("frame")), Some(spec::Alarm::Frame));
+        assert_eq!(said_alarm(Some("Both")), Some(spec::Alarm::Both));
+        assert_eq!(said_alarm(Some("off")), Some(spec::Alarm::None));
+        assert_eq!(said_alarm(Some("none")), Some(spec::Alarm::None));
+        // Silence is refused, never read as "off".
+        assert_eq!(said_alarm(None), None);
+        assert_eq!(said_alarm(Some("")), None);
+        assert_eq!(said_alarm(Some("  ")), None);
+        assert_eq!(said_alarm(Some("siren")), None);
+    }
 }

@@ -142,6 +142,40 @@ async fn a_script_can_write_a_reminder_without_talking_to_a_model() {
         .expect("POST action");
     assert_eq!(oops.status().as_u16(), 422, "\"cancel\" is not one of the verbs");
 
+    // ---- 6b. The alarm of a reminder that already exists can be changed —
+    // and the value has to be said. ----
+    let alarm = |body: serde_json::Value| {
+        http.post(format!("{base}/v1/reminders/{id}/action"))
+            .bearer_auth(&key.jwt)
+            .json(&body)
+            .send()
+    };
+    let silent = alarm(serde_json::json!({ "action": "alarm" })).await.expect("POST action");
+    assert_eq!(silent.status().as_u16(), 422, "an alarm action without a value is refused");
+    let odd = alarm(serde_json::json!({ "action": "alarm", "alarm": "siren" })).await.expect("POST action");
+    assert_eq!(odd.status().as_u16(), 422, "an unknown alarm kind is refused");
+    let on = alarm(serde_json::json!({ "action": "alarm", "alarm": "sound" })).await.expect("POST action");
+    assert_eq!(on.status().as_u16(), 200);
+    let on: serde_json::Value = on.json().await.expect("json");
+    assert_eq!(on["reminder"]["alarm"], "sound");
+    assert_eq!(
+        db.get_reminder(HOST_PEER, &id).await.unwrap().expect("still there").alarm,
+        "sound",
+        "the stored row carries the alarm"
+    );
+    let off = alarm(serde_json::json!({ "action": "alarm", "alarm": "off" })).await.expect("POST action");
+    assert_eq!(off.status().as_u16(), 200);
+    let off: serde_json::Value = off.json().await.expect("json");
+    assert_eq!(off["reminder"]["alarm"], "");
+    let nobody = http
+        .post(format!("{base}/v1/reminders/00000000-not-a-reminder/action"))
+        .bearer_auth(&key.jwt)
+        .json(&serde_json::json!({ "action": "alarm", "alarm": "both" }))
+        .send()
+        .await
+        .expect("POST action");
+    assert_eq!(nobody.status().as_u16(), 404, "an id that is not an open reminder is a 404");
+
     // ---- 7. Delete it again, and leave the database as we found it. ----
     let gone = http
         .post(format!("{base}/v1/reminders/{id}/action"))
