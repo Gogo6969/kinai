@@ -5,6 +5,38 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.161] — 2026-12-05
+
+### Added
+
+- **An alarm switch on every open reminder.** Until now a reminder could
+  only get its alarm when it was created. Now there is a switch — Off,
+  Frame, Sound, Both — in the reminder popup, on the reminder's row of
+  the Calendar page and in the new alarm list. It changes only how the
+  reminder announces itself, not its time. On a reminder that is waiting
+  right now it acts at once: Sound starts the ringing, Off ends it
+  without answering the reminder. A finished reminder has no switch.
+- **The alarm list.** A small arrow at the top right of the chat opens
+  the list of all alarm reminders, the latest first, one line each, the
+  finished ones struck through. Click a line to see that reminder — its
+  full text, when, whether it is still to come, and its switch.
+- **Reminders API: change the alarm of a reminder that already exists.**
+  `POST /v1/reminders/:id/action` takes the new action `alarm` with
+  `"alarm": "frame" | "sound" | "both" | "off"`. A waiting reminder
+  reacts within about 20 seconds on every computer showing it.
+
+### Changed
+
+- While a reminder popup is on screen it now looks every 20 seconds
+  whether its reminders changed somewhere else, for every reminder and
+  not only for alarms. A reminder answered on another device therefore
+  also leaves the popup here.
+- On a family device the switch needs the family's host to run this
+  version; with an older host the device shows the alarm list without
+  switches.
+
+Tried on the Mac; Windows and Linux have not been tried yet.
+
 ## [0.2.160] — 2026-12-02
 
 ### Added
