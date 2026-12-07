@@ -5,6 +5,48 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.162] — 2026-12-07
+
+### Added
+
+- **`/auto`: KinAI picks the model for each message.** With the fast and
+  the high model both set up, a conversation on auto answers everyday
+  questions with the fast model and moves to the high one when a message
+  needs working out: maths, a comparison, a plan, code, a long text, an
+  attached file, or when you write "think" or "step by step". After such
+  a message the next three stay on high, then it returns to fast. The
+  choice is made by rules, not by another model call, so nothing gets
+  slower. New conversations start on auto; a conversation you already
+  have keeps answering with the fast model until you type `/auto` in it.
+  The badge under each answer shows which model answered
+  ("auto → …"), and `/fast` or `/high` sets one model for the
+  conversation. Auto never picks the uncensored or the online model.
+
+### Changed
+
+- **`/balanced` is now called `/high`** — in the model menu, the label in
+  the message box, the help, Telegram and Settings — because that is what
+  the slot is for: a model that thinks longer. `/balanced` keeps working,
+  and nothing in the configuration changes.
+- **An alarm brings the KinAI window in front.** The red frame blinked,
+  but the window with Snooze and Done could sit behind another app. While
+  an alarm is on, the window now stays above everything else, on every
+  desktop, without taking the keyboard from what you are typing; when the
+  alarm ends it is an ordinary window again.
+
+### Fixed
+
+- The label in the message box showed the default model for every
+  conversation you reopened, whatever it was really set to. It now shows
+  the model that last answered.
+
+### Security
+
+- Updated `cookie` to 0.18.3 and DOMPurify to 3.5.1 (three advisories).
+
+Tried in a demo build and with a test program on the Mac; Windows and
+Linux have not been tried yet.
+
 ## [0.2.161] — 2026-12-05
 
 ### Added
