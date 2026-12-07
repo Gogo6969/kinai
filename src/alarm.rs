@@ -116,6 +116,7 @@ pub async fn set_alarm<R: Runtime>(app: AppHandle<R>, frame: bool, sound: bool) 
                 let _ = window.destroy();
             }
         }
+        keep_main_in_front(&app, false);
         tracing::info!("alarm: off");
         return Ok(());
     }
@@ -139,11 +140,8 @@ pub async fn set_alarm<R: Runtime>(app: AppHandle<R>, frame: bool, sound: bool) 
         close(&app, &old);
     }
     // The popup with Acknowledge and Snooze is how the alarm is stopped, so
-    // it has to be on screen: bring the main window out of the tray.
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.unminimize();
-        let _ = main.show();
-    }
+    // it has to be on screen, in front of whatever else is open.
+    keep_main_in_front(&app, true);
     tracing::info!("alarm: on frame={frame} sound={sound} windows={opened}");
 
     // An alarm has no time limit, so the screens can change under it: the
@@ -176,6 +174,28 @@ pub async fn set_alarm<R: Runtime>(app: AppHandle<R>, frame: bool, sound: bool) 
         });
     }
     Ok(())
+}
+
+/// While an alarm is on, the main window — it holds the popup that stops
+/// the alarm — is out of the tray and stays above the windows of every
+/// other app, on every desktop. Showing it was not enough: a window that is
+/// shown while another app is in use opens behind that app's windows (seen
+/// on a real Mac, where the popup sat behind a browser while the frame
+/// blinked). A window that is already open is held on top without being
+/// made the active one, so what the member is typing does not land in
+/// KinAI; one that has to come out of the tray becomes the active window,
+/// as it always did. When the alarm ends the window is an ordinary window
+/// again, back in its place among the others.
+fn keep_main_in_front<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    if on {
+        let _ = main.unminimize();
+        let _ = main.show();
+    }
+    let _ = main.set_always_on_top(on);
+    let _ = main.set_visible_on_all_workspaces(on);
 }
 
 /// Fit the alarm's windows to the screens as they are now: the windows that
