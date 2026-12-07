@@ -62,8 +62,9 @@ and "published".
 - [ ] Window renders (no blank window, no asset errors) — look at it.
 - [ ] Host is listening: `lsof -nP -iTCP:4847 -sTCP:LISTEN`.
 - [ ] **Test EVERY configured model slot, not just `fast`.** Send one
-      real message on each of `/fast`, `/balanced`, `/deep` and
-      `/online` (skip only the slots that are genuinely unconfigured)
+      real message on each of `/fast`, `/high` (the `balanced` slot),
+      `/deep` and `/online` (skip only the slots that are genuinely
+      unconfigured)
       and get an answer on each. Then send **one live-data question**
       (e.g. "what are the top 10 holdings in QQQ today?") on every slot
       that is configured, because that path differs: it forces a web

@@ -401,7 +401,11 @@ pub fn models_overview(cfg: &crate::config::AppConfig, active: &crate::config::L
         format!("{name} ({where_})")
     };
 
-    let active_label = slot_label_for(cfg, active).unwrap_or("fast");
+    // The name the family uses: the balanced slot is called "high" (see
+    // slash::COMMAND_ALIASES). A model that named it "balanced" would send
+    // people looking for a command they no longer see anywhere.
+    let said = |label: &'static str| if label == "balanced" { "high" } else { label };
+    let active_label = said(slot_label_for(cfg, active).unwrap_or("fast"));
     let mut out = String::from(
         "# WHICH MODELS YOU ARE RUNNING\n\nThis list is rebuilt from the host's configuration on every single turn, so it is \
 ALWAYS current. When the user asks which model you are, which models KinAI uses, or \
@@ -423,15 +427,18 @@ replaces that. If a saved fact contradicts this list, this list is right.\n\n",
     ]
     .into_iter()
     .filter(|(_, s)| s.enabled)
-    .map(|(label, s)| format!("  - \"{label}\" — {}", describe(s)))
+    .map(|(label, s)| format!("  - \"{}\" — {}", said(label), describe(s)))
     .collect();
     if !all.is_empty() {
         // Every slot is listed, the active one included: failover
         // rewrites only the line above, so this roster must stand on its
         // own rather than being defined as "the others".
-        out.push_str("- All models configured on this host (the family switches with /fast, /balanced, /deep, /online):\n");
+        out.push_str("- All models configured on this host (the family switches with /fast, /high, /deep, /online):\n");
         out.push_str(&all.join("\n"));
         out.push('\n');
+        if crate::slash::auto_available(cfg) {
+            out.push_str("- A conversation can also be on /auto: KinAI then picks \"fast\" or \"high\" for each message by itself. The line above always names the one answering this message.\n");
+        }
     }
     if cfg.vision.enabled && !cfg.vision.primary.base_url.is_empty() {
         out.push_str(&format!(

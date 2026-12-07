@@ -31,14 +31,20 @@
 
 import type { Message, TurnMetrics } from './api';
 
-export type SlotSlug = 'fast' | 'balanced' | 'deep' | 'online';
+/** `auto` is not a slot of its own: a conversation on auto is answered by
+ *  `fast` or `balanced`, picked by the host for each message (0.2.162+,
+ *  see src/auto.rs). It is listed here because the composer label and the
+ *  model menu treat it like one. */
+export type SlotSlug = 'fast' | 'balanced' | 'deep' | 'online' | 'auto';
 
-/** What a person sees and types for a slot. Only `deep` differs: it is
- *  called "uncensored", while the key stays `deep` in config, storage
- *  and on the wire. Mirrors `slot_display_name` in src/slash.rs — the
- *  host routes `/uncensored` to the deep slot since 0.2.134. */
+/** What a person sees and types for a slot. Two differ from their key:
+ *  `deep` is called "uncensored" (0.2.134) and `balanced` is called
+ *  "high" (0.2.162) — the keys stay as they are in config, storage and on
+ *  the wire. Mirrors `slot_display_name` in src/slash.rs. */
 export function slotName(slug: string | null | undefined): string {
-  return slug === 'deep' ? 'uncensored' : (slug ?? '');
+  if (slug === 'deep') return 'uncensored';
+  if (slug === 'balanced') return 'high';
+  return slug ?? '';
 }
 
 /** The command that switches to a slot, under the name people use. */
@@ -46,15 +52,19 @@ export function slotCommand(slug: string): string {
   return `/${slotName(slug)}`;
 }
 
-/** Leading slash command, if the message is one. `/uncensored` is the
- *  deep slot's user-facing name, so it resolves to `deep` — without
- *  this the composer's slot chip would not follow a typed /uncensored
- *  until the reply arrived. */
+/** Leading slash command, if the message is one — the word alone or
+ *  followed by a space or a new line, exactly what the host takes for a
+ *  command (`/highway to the coast` is a message, not a switch).
+ *  `/uncensored` and `/high` are the names people use for the deep and
+ *  the balanced slot, so they resolve to those keys — without this the
+ *  composer's slot chip would not follow them until the reply arrived. */
 export function slotFromCommand(text: string): SlotSlug | null {
-  const m = /^\s*\/(fast|balanced|deep|uncensored|online)\b/i.exec(text ?? '');
+  const m = /^\s*\/(fast|balanced|high|deep|uncensored|online|auto)(?=\s|$)/i.exec(text ?? '');
   if (!m) return null;
   const word = m[1].toLowerCase();
-  return (word === 'uncensored' ? 'deep' : word) as SlotSlug;
+  if (word === 'uncensored') return 'deep';
+  if (word === 'high') return 'balanced';
+  return word as SlotSlug;
 }
 
 /**
@@ -75,9 +85,17 @@ export function activeSlot(
       continue;
     }
     if (m.role === 'assistant') {
-      const slot = metrics[m.id]?.slot;
-      if (slot === 'fast' || slot === 'balanced' || slot === 'deep' || slot === 'online')
-        return slot;
+      // The store's map holds the answers that arrived while the app was
+      // open; one loaded from storage carries its metrics on the message
+      // itself. Reading only the map made every reopened conversation
+      // show the default, whatever it was really on.
+      const mt = metrics[m.id] ?? m.metrics ?? undefined;
+      const slot = mt?.slot;
+      if (slot === 'fast' || slot === 'balanced' || slot === 'deep' || slot === 'online') {
+        // The host chose that model itself: the conversation is on auto,
+        // and the next message may get the other one.
+        return mt?.auto ? 'auto' : slot;
+      }
     }
   }
   return fallback;
@@ -103,8 +121,11 @@ export function resolveActiveSlot(
   metrics: Record<string, TurnMetrics>,
   configuredModel: (slot: SlotSlug) => string | undefined,
   hostSlots?: Array<{ slug: string; model: string; alive?: boolean | null }>,
+  /** What a conversation without any answer yet is on: `auto` where the
+   *  host offers it (new conversations start that way), else `fast`. */
+  fresh: SlotSlug = 'fast',
 ): ActiveSlot {
-  const slot = activeSlot(messages, metrics);
+  const slot = activeSlot(messages, metrics, fresh);
   const hit = hostSlots?.find((s) => s.slug === slot);
   return {
     slot,

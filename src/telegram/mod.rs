@@ -314,6 +314,12 @@ fn command_menu(cfg: &crate::config::AppConfig) -> Vec<api::BotCommand> {
                 description: slot_menu_description(slot).into(),
             });
         }
+        if crate::slash::auto_available(cfg) {
+            out.push(api::BotCommand {
+                command: crate::slash::AUTO.into(),
+                description: "Let KinAI pick fast or high for each message (new chats start this way)".into(),
+            });
+        }
     }
 
     if crate::comfyui::is_configured(&cfg.comfyui.base_url) {
@@ -338,8 +344,8 @@ fn command_menu(cfg: &crate::config::AppConfig) -> Vec<api::BotCommand> {
 /// so a new slot fails to compile here rather than shipping unlisted.
 fn slot_menu_description(slot: &str) -> &'static str {
     match slot {
-        "fast" => "Switch this chat to the fast model (default)",
-        "balanced" => "Switch this chat to the balanced model (middle ground)",
+        "fast" => "Switch this chat to the fast model",
+        "balanced" => "Switch this chat to the high model (thinks longer)",
         "deep" => "Switch this chat to the uncensored model",
         "online" => "Switch this chat to the online model (leaves your home network)",
         _ => "Switch this chat to this model",

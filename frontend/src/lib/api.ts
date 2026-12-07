@@ -350,6 +350,8 @@ export interface HostInfo {
   /** Host changes the alarm of an existing reminder (0.2.161+). Absent/false
    *  on older hosts — the alarm switch stays hidden on client peers. */
   host_alarm_edit?: boolean;
+  /** Host knows `/auto` and has both of its models set up (0.2.162+). */
+  host_auto?: boolean;
 }
 
 /** An answer a family member flagged with the Report button. The host
@@ -454,6 +456,9 @@ export interface TurnMetrics {
   /** "fast", "balanced", "deep", or "" — used to render a small slot badge
    *  alongside the model name. */
   slot?: string;
+  /** True when the conversation was on auto and the host chose `slot` for
+   *  this message (0.2.162+). */
+  auto?: boolean;
   /** Id of the user message this reply answered, recorded at generation
    *  time (0.2.82+). Pairs an answer with its question for fact checks
    *  and reports even after edits or regenerates. */

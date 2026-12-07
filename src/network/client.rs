@@ -352,6 +352,7 @@ pub async fn connect(
                 host_reminders,
                 host_message_delete,
                 host_alarm_edit,
+                host_auto,
             } => {
                 welcomed = true;
                 {
@@ -390,6 +391,7 @@ pub async fn connect(
                         host_reminders,
                         host_message_delete,
                         host_alarm_edit,
+                        host_auto,
                     });
                 }
                 let _ = app.emit(
@@ -408,6 +410,7 @@ pub async fn connect(
                         "host_reminders": host_reminders,
                         "host_message_delete": host_message_delete,
                         "host_alarm_edit": host_alarm_edit,
+                        "host_auto": host_auto,
                     }),
                 );
             }

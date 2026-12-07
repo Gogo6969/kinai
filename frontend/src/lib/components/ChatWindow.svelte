@@ -118,7 +118,7 @@
     { cmd: '/help', desc: 'List slash commands' },
   ];
 
-  // `/fast` / `/balanced` / `/deep` only make sense when ≥2 model slots
+  // `/fast` / `/high` / `/uncensored` only make sense when ≥2 model slots
   // are active — with one slot there's no choice to route, so the
   // slashes are pointless clutter. Hosts derive the active set from the
   // local config (mirroring the backend's `LlmSettings::is_active()`);
@@ -131,8 +131,8 @@
     return Boolean(slot.base_url?.trim() && slot.model?.trim());
   }
   const SLOT_MENU_TEXT: Record<string, { label: string; hint: string }> = {
-    fast: { label: 'fast', hint: 'Plain messages already default to this model.' },
-    balanced: { label: 'balanced', hint: 'The middle ground — smarter than fast, still quick.' },
+    fast: { label: 'fast', hint: 'The everyday model — answers at once.' },
+    balanced: { label: 'high', hint: 'Thinks longer before it answers — for questions that need working out.' },
     deep: { label: 'uncensored', hint: 'Answers what the other models decline. Slower.' },
     online: {
       label: 'online',
@@ -148,14 +148,16 @@
    *  shape of the model menus users already know from other assistants:
    *  what it's for, then which model actually serves it. */
   const SLOT_GLYPH: Record<string, string> = {
+    auto: '🔀',
     fast: '⚡',
-    balanced: '⚖️',
+    balanced: '🧠',
     deep: '🔓',
     online: '☁️',
   };
   const SLOT_BLURB: Record<string, string> = {
+    auto: 'Picks fast or high for each message',
     fast: 'Quick responses',
-    balanced: 'Middle ground',
+    balanced: 'Thinks longer',
     deep: 'Answers what others won\u2019t',
     online: 'Leaves the house',
   };
@@ -163,10 +165,19 @@
   /** The slots this install can actually route to, with liveness — the
    *  single source for both the `/` autocomplete and the picker menu, so
    *  the two can never disagree about what is available. */
+  /** Auto — KinAI picks fast or high for each message — exists where both
+   *  of its models are set up. A family device asks its host: one older
+   *  than 0.2.162 would hand `/auto` to the model as text. */
+  const autoAvailable = $derived.by(() => {
+    const cfg = app.config;
+    if (cfg?.mode === 'client') return app.hostInfo?.host_auto === true;
+    return isSlotActive(cfg?.llm) && isSlotActive(cfg?.llm_balanced);
+  });
+
   const slotChoices = $derived.by(() => {
     const cfg = app.config;
     const wire = cfg?.mode === 'client' ? app.hostInfo?.host_slots : undefined;
-    return wire?.length
+    const slots: Array<{ slug: string; model: string; alive: boolean | null | undefined }> = wire?.length
       ? wire
           .filter((s) => Object.hasOwn(SLOT_MENU_TEXT, s.slug))
           .map((s) => ({ slug: s.slug, model: s.model, alive: slotHealth?.[s.slug] ?? s.alive }))
@@ -182,6 +193,8 @@
             model: llm!.model,
             alive: slotHealth?.[slug] as boolean | null | undefined,
           }));
+    // Auto first: it is what a new conversation is on.
+    return autoAvailable ? [{ slug: 'auto', model: '', alive: true }, ...slots] : slots;
   });
 
   let slotMenuOpen = $state(false);
@@ -250,12 +263,21 @@
             cmd: slotCommand(slug),
             desc:
               alive === false
-                ? `⚠️ ${SLOT_MENU_TEXT[slug].label} model (${displayModelName(model)}) — offline right now, auto-switches`
+                ? `⚠️ ${SLOT_MENU_TEXT[slug].label} model (${displayModelName(model)}) — offline right now, switches by itself`
                 : `Use the ${SLOT_MENU_TEXT[slug].label} model (${displayModelName(model)})`,
             hint: SLOT_MENU_TEXT[slug].hint,
           }))
         : [];
-    return [...extra, ...BASE_SLASH_COMMANDS];
+    const auto = autoAvailable
+      ? [
+          {
+            cmd: '/auto',
+            desc: 'Let KinAI pick fast or high for each message',
+            hint: 'New conversations start this way. The badge under each answer shows which model answered.',
+          },
+        ]
+      : [];
+    return [...auto, ...extra, ...BASE_SLASH_COMMANDS];
   });
   let slashIndex = $state(0);
   const slashFiltered = $derived.by(() => {
@@ -469,7 +491,11 @@
       ? app.config?.llm?.model
       : slot === 'balanced'
         ? app.config?.llm_balanced?.model
-        : app.config?.llm_deep?.model;
+        : slot === 'deep'
+          ? app.config?.llm_deep?.model
+          : slot === 'online'
+            ? app.config?.llm_online?.model
+            : undefined;
   const pendingSlot = $derived(slotFromCommand(input));
   const activeModel = $derived.by(() => {
     const resolved = resolveActiveSlot(
@@ -477,6 +503,7 @@
       app.metricsByMsgId,
       configuredModel,
       app.hostInfo?.host_slots,
+      autoAvailable ? 'auto' : 'fast',
     );
     if (!pendingSlot || pendingSlot === resolved.slot) return resolved;
     // Re-resolve for the slot the user is about to switch to.
@@ -982,7 +1009,9 @@
               slotMenuAlignRight = r.left + 288 > window.innerWidth - 8;
             }
           }}
-          title={activeModel.alive
+          title={activeModel.slot === 'auto'
+            ? 'Auto: KinAI picks the fast or the high model for each message. The badge under each answer shows which one answered. Click to switch.'
+            : activeModel.alive
             ? `Answering with the ${slotName(activeModel.slot)} model${activeModel.model ? `: ${displayModelName(activeModel.model)}` : ''}. Click to switch.`
             : `The ${slotName(activeModel.slot)} model${activeModel.model ? ` (${displayModelName(activeModel.model)})` : ''} looks unreachable — KinAI will switch to an available one for this turn.`}
         >
@@ -1020,7 +1049,7 @@
                 <span class="min-w-0 flex-1">
                   <span class="block text-[13px] capitalize leading-5">{slotName(choice.slug)}</span>
                   <span class="block text-[11.5px] text-white/45 truncate">
-                    {offline ? 'Offline — auto-switches' : SLOT_BLURB[choice.slug]} · {displayModelName(choice.model)}
+                    {offline ? 'Offline — switches by itself' : SLOT_BLURB[choice.slug]}{choice.model ? ` · ${displayModelName(choice.model)}` : ''}
                   </span>
                 </span>
                 {#if active}

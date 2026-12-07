@@ -2007,6 +2007,10 @@ pub struct TurnMetrics {
     /// small slot indicator alongside the (long-ish) model name.
     #[serde(default)]
     pub slot: String,
+    /// True when the conversation was on auto and KinAI chose `slot` for
+    /// this message. See `TurnMetricsWire::auto`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// Id of the user message this reply answered — recorded at
     /// generation time so the fact-check pairing survives edits and
     /// regenerates (a created_at heuristic can mispair).
@@ -2083,6 +2087,7 @@ pub async fn send_message(
                     tps: 0.0,
                     model: String::new(),
                     slot: String::new(),
+                    auto: false,
                     question_msg_id: None,
                 };
                 let _ = app.emit(
@@ -2162,6 +2167,7 @@ pub async fn send_message(
                 tps: 0.0,
                 model: String::new(),
                 slot: String::new(),
+                auto: false,
                 question_msg_id: None,
             },
         });
@@ -2231,9 +2237,16 @@ async fn run_assistant_turn(
     // builder sees the routing token. `route_for` is now async +
     // thread-aware so /deep sticks across follow-up turns until the
     // user switches back with /fast.
-    let route_pick =
-        crate::slash::route_for(&state.db, &cfg, db::HOST_PEER, thread_id, &user_msg.content)
-            .await;
+    let has_document = user_msg.attachments.iter().any(|a| a.kind == "file");
+    let route_pick = crate::slash::route_for_turn(
+        &state.db,
+        &cfg,
+        db::HOST_PEER,
+        thread_id,
+        &user_msg.content,
+        has_document,
+    )
+    .await;
     let llm_route_content = route_pick.stripped_content.clone();
 
     // Bare `/fast` / `/deep` (no prompt) → a pure mode switch. Reply with
@@ -2283,6 +2296,7 @@ async fn run_assistant_turn(
             tps: 0.0,
             model: String::new(),
             slot: String::new(),
+            auto: false,
             question_msg_id: None,
         };
         let metrics_json = serde_json::to_value(&metrics).unwrap_or(serde_json::Value::Null);
@@ -2483,6 +2497,7 @@ async fn run_assistant_turn(
         // failover this differs from route_pick.
         model: served.settings.model.clone(),
         slot: served.slot_label.clone(),
+        auto: route_pick.auto,
         question_msg_id: Some(user_msg.id.clone()),
     };
 

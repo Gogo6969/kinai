@@ -65,6 +65,13 @@ pub async fn list_threads(pool: &SqlitePool, peer_id: &str) -> Result<Vec<Thread
         .collect())
 }
 
+/// What a conversation is set to when it is made: KinAI picks the model
+/// for each message (see `crate::auto`). Written into the row, so that only
+/// NEW conversations get it — one made before this existed has no value
+/// there and keeps answering with the fast model, as it always did, until
+/// its owner types `/auto`.
+pub const NEW_THREAD_SLOT: &str = "auto";
+
 pub async fn create_thread(
     pool: &SqlitePool,
     peer_id: &str,
@@ -74,13 +81,14 @@ pub async fn create_thread(
     let now = Utc::now().to_rfc3339();
     let title = title.unwrap_or("New conversation").to_string();
     sqlx::query(
-        "INSERT INTO threads (id, title, created_at, updated_at, peer_id)
-         VALUES (?1, ?2, ?3, ?3, ?4)",
+        "INSERT INTO threads (id, title, created_at, updated_at, peer_id, active_slot)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
     )
     .bind(&id)
     .bind(&title)
     .bind(&now)
     .bind(peer_id)
+    .bind(NEW_THREAD_SLOT)
     .execute(pool)
     .await?;
     Ok(ThreadMeta {
@@ -171,13 +179,14 @@ pub async fn upsert_thread(
 ) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     sqlx::query(
-        "INSERT OR IGNORE INTO threads (id, title, created_at, updated_at, peer_id)
-         VALUES (?1, ?2, ?3, ?3, ?4)",
+        "INSERT OR IGNORE INTO threads (id, title, created_at, updated_at, peer_id, active_slot)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
     )
     .bind(id)
     .bind(title)
     .bind(&now)
     .bind(peer_id)
+    .bind(NEW_THREAD_SLOT)
     .execute(pool)
     .await?;
     Ok(())
@@ -226,6 +235,28 @@ pub async fn thread_active_slot(
         .fetch_optional(pool)
         .await?;
     Ok(row.and_then(|r| r.try_get::<Option<String>, _>("active_slot").ok().flatten()))
+}
+
+/// What the person wrote in this conversation most recently, newest first:
+/// the text of up to `limit` of their messages. For the auto model choice,
+/// which looks a few messages back (`crate::auto::pick`).
+pub async fn recent_user_texts(
+    pool: &SqlitePool,
+    peer_id: &str,
+    thread_id: &str,
+    limit: i64,
+) -> Result<Vec<String>> {
+    let rows = sqlx::query(
+        "SELECT m.content FROM messages m JOIN threads t ON t.id = m.thread_id
+         WHERE m.thread_id = ?1 AND t.peer_id = ?2 AND m.role = 'user'
+         ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?3",
+    )
+    .bind(thread_id)
+    .bind(peer_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(|r| r.get::<String, _>("content")).collect())
 }
 
 /// Set (or clear with `None`) the sticky LLM-slot for `id`. Idempotent;

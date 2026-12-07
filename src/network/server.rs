@@ -603,6 +603,7 @@ async fn run_socket(s: AxumState, socket: WebSocket) -> anyhow::Result<()> {
         w.alive = Some(alive);
     }
     let host_fact_check = crate::factcheck::is_configured(&s.app.config.read().llm_factcheck);
+    let host_auto = crate::slash::auto_available(&s.app.config.read());
     let _ = tx.send(Envelope::Welcome {
         family_name,
         host_version: env!("CARGO_PKG_VERSION").into(),
@@ -617,6 +618,7 @@ async fn run_socket(s: AxumState, socket: WebSocket) -> anyhow::Result<()> {
         host_reminders: true,
         host_message_delete: true,
         host_alarm_edit: true,
+        host_auto,
     });
 
     let writer = tokio::spawn(async move {
@@ -1246,8 +1248,9 @@ async fn run_chat_turn(
     // image-gen parser. `route_for` is now async + thread-aware so
     // the slot choice can stick across subsequent plain-text turns
     // until the user switches with /fast or /deep again.
+    let has_document = attachments.iter().any(|a| a.kind == "file");
     let route_pick =
-        crate::slash::route_for(&s.app.db, &cfg, context_peer, thread_id, content).await;
+        crate::slash::route_for_turn(&s.app.db, &cfg, context_peer, thread_id, content, has_document).await;
     let llm_route_content = route_pick.stripped_content.clone();
 
     // Slash commands are intercepted BEFORE the LLM pipeline. The user
@@ -1286,6 +1289,7 @@ async fn run_chat_turn(
             tps: 0.0,
             model: String::new(),
             slot: String::new(),
+            auto: false,
             question_msg_id: None,
         };
         let metrics_json = serde_json::to_value(&metrics).unwrap_or(serde_json::Value::Null);
@@ -1477,6 +1481,7 @@ async fn run_chat_turn(
         // after a failover).
         model: served.settings.model.clone(),
         slot: served.slot_label.clone(),
+        auto: route_pick.auto,
         question_msg_id: Some(user_msg.id.clone()),
     };
     let metrics_json = serde_json::to_value(&metrics).unwrap_or(serde_json::Value::Null);

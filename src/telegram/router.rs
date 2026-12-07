@@ -364,12 +364,22 @@ async fn run_turn_for_peer<R: Runtime>(
 
     let cfg = state.config.read().clone();
 
-    // Bare `/fast`, `/balanced`, `/uncensored` (or `/deep`), `/online` —
+    // Bare `/fast`, `/high` (or `/balanced`), `/uncensored` (or `/deep`), `/online` —
     // no body = mode switch, not a question. Persist the choice on the
     // thread, confirm, return. Both the key and the name people see
     // (slot_display_name) match, so the Telegram menu's /uncensored
     // lands here rather than falling through to the generic path.
     let trimmed_lc = content.trim().to_ascii_lowercase();
+    // Bare `/auto`: KinAI picks fast or high for each message of this chat
+    // from now on. Not a slot of its own, so it is not in SLOTS.
+    if trimmed_lc == format!("/{}", crate::slash::AUTO) {
+        let _ = state
+            .db
+            .set_thread_active_slot(peer_id, &thread_id, Some(crate::slash::AUTO))
+            .await;
+        api.send_message(chat_id, &format!("🔀 {}", crate::slash::auto_confirmation(&cfg))).await?;
+        return Ok(());
+    }
     if let Some(slot) = crate::slash::SLOTS
         .iter()
         .find(|s| {
@@ -385,15 +395,18 @@ async fn run_turn_for_peer<R: Runtime>(
         let name = crate::slash::slot_display_name(slot);
         let icon = match slot {
             "deep" => "🔓",
-            "balanced" => "⚖️",
+            "balanced" => "🧠",
             "online" => "☁️",
             _ => "⚡",
         };
-        let others: Vec<String> = crate::slash::SLOTS
+        let mut others: Vec<String> = crate::slash::SLOTS
             .iter()
             .filter(|s| **s != slot && crate::slash::slot_settings(&cfg, s).is_active())
             .map(|s| format!("`/{}`", crate::slash::slot_display_name(s)))
             .collect();
+        if crate::slash::auto_available(&cfg) {
+            others.push(format!("`/{}`", crate::slash::AUTO));
+        }
         let mut body = if active_model.trim().is_empty() {
             format!("{icon} Switched to **{name}** model — but no model is configured for this slot. Open KinAI → Settings to add one.")
         } else if others.is_empty() {
@@ -447,8 +460,9 @@ back, unless you switch model yourself.",
     // memory both work for Telegram-originated turns. Without this, the
     // Telegram path was always pinned to `cfg.llm` and the user-typed
     // routing prefix leaked into the model's prompt.
+    let has_document = attachments.iter().any(|a| a.kind == "file");
     let route_pick =
-        crate::slash::route_for(&state.db, &cfg, peer_id, &thread_id, content).await;
+        crate::slash::route_for_turn(&state.db, &cfg, peer_id, &thread_id, content, has_document).await;
     let llm_route_content = route_pick.stripped_content.clone();
 
     // Slash commands intercept BEFORE the LLM — using the stripped
@@ -919,6 +933,7 @@ back, unless you switch model yourself.",
         // route_pick after a failover).
         model: served.settings.model.clone(),
         slot: served.slot_label.clone(),
+        auto: route_pick.auto,
         question_msg_id: Some(user_msg.id.clone()),
     };
 

@@ -21,6 +21,11 @@ pub struct TurnMetricsWire {
     /// Slot label: "fast", "deep", or "" when not applicable.
     #[serde(default)]
     pub slot: String,
+    /// True when the conversation was on auto and KinAI chose `slot` for
+    /// this message (0.2.162+). Lets the composer keep saying "auto"
+    /// while the badge names the model that answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// Id of the user message this reply answered (fact-check pairing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_msg_id: Option<String>,
@@ -118,6 +123,12 @@ pub enum Envelope {
         /// gates the alarm switch on client peers.
         #[serde(default)]
         host_alarm_edit: bool,
+        /// Host knows `/auto` — it picks the fast or the high model for each
+        /// message — and has both set up (0.2.162+). Gates the auto entry
+        /// in the client's model menu; an older host would hand `/auto` to
+        /// the model as text.
+        #[serde(default)]
+        host_auto: bool,
     },
     /// Client → Host: please mint a pairing token for me (the requesting
     /// client peer). The host responds with `TelegramPair`. No payload —

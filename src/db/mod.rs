@@ -76,6 +76,9 @@ impl Db {
     ) -> Result<Option<String>> {
         messages::thread_active_slot(&self.pool, peer_id, id).await
     }
+    pub async fn recent_user_texts(&self, peer_id: &str, thread_id: &str, limit: i64) -> Result<Vec<String>> {
+        messages::recent_user_texts(&self.pool, peer_id, thread_id, limit).await
+    }
     pub async fn set_thread_active_slot(
         &self,
         peer_id: &str,

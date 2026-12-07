@@ -132,6 +132,7 @@ class AppStore {
     host_message_delete?: boolean;
     /** Host changes the alarm of an existing reminder (0.2.161+). */
     host_alarm_edit?: boolean;
+    host_auto?: boolean;
   } | null>(null);
   /** mDNS-discovered KinAI hosts on the local network. Kept at the store
    *  level (not inside /client/+page.svelte) because the discovery event

@@ -97,7 +97,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
   // config stays empty on purpose — proving client UI (e.g. the slash
   // menu) reads the host-advertised slot list, not local settings.
   const scenario = new URLSearchParams(location.search).get('mock');
-  if (scenario === 'client-slots') {
+  // `client-slots-old-host` is the same family device on a host older
+  // than 0.2.162: it knows nothing of `/auto`, so the device must not
+  // offer it (the host would hand the word to the model as text).
+  if (scenario === 'client-slots' || scenario === 'client-slots-old-host') {
     cfg.mode = 'client';
     cfg.setup_completed = true;
     // With a label the sidebar shows its connection block, so the
@@ -107,7 +110,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     stats.client_connected = true;
     stats.host_info = {
       family_name: 'Mock Family',
-      host_version: 'dev-mock',
+      host_version: scenario === 'client-slots' ? 'dev-mock' : '0.2.161',
       host_model: 'mock-fast-20b',
       host_search_engine: 'exa',
       host_vision: 'off',
@@ -126,6 +129,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       host_fact_check: true,
       host_reports: true,
       host_thread_ops: true,
+      host_auto: scenario === 'client-slots',
     };
   } else if (scenario === 'client-reminders' || scenario === 'client-reminders-old-host') {
     // A CLIENT whose host keeps reminders. With `client-reminders` the
@@ -182,7 +186,12 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       base_url: 'https://api.deepseek.com', model: 'deepseek-v4-flash', api_key: 'sk-mock', enabled: true,
     });
     w.__mockSlotHealth = { fast: true, deep: true, online: true };
-  } else if (scenario === 'host-one-slot' || scenario === 'host-three-slots' || scenario === 'long-thread') {
+  } else if (
+    scenario === 'host-one-slot' ||
+    scenario === 'host-three-slots' ||
+    scenario === 'host-auto' ||
+    scenario === 'long-thread'
+  ) {
     // Host-mode scenarios for the slash menu's local-config path:
     // one active slot → no model switches (≥2 gate); three → all shown
     // (with `balanced` marked offline via the mocked slot_health).
@@ -193,10 +202,13 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     // visible in the mock (the owner's real fast slot looks exactly like
     // this).
     cfg.llm.model = '/home/olares/models/local-fast-8b-Q4_K_M.gguf';
-    if (scenario === 'host-three-slots') {
+    // `host-auto` is `host-three-slots` with every model reachable and a
+    // conversation that is on auto: its canned answer was given by the
+    // high model, picked by the host (metrics.auto).
+    if (scenario === 'host-three-slots' || scenario === 'host-auto') {
       Object.assign(cfg.llm_balanced, { base_url: 'http://192.168.1.50:8084', model: 'local-balanced-33b', enabled: true });
       Object.assign(cfg.llm_deep, { base_url: 'http://192.168.1.50:8081', model: 'local-deep-35b', enabled: true });
-      w.__mockSlotHealth = { fast: true, balanced: false, deep: true };
+      w.__mockSlotHealth = { fast: true, balanced: scenario === 'host-auto', deep: true };
       // Credentials present -> the per-message "fact check" button shows.
       Object.assign(cfg.llm_factcheck, {
         base_url: 'https://api.deepseek.com', model: 'deepseek-chat', api_key: 'sk-mock', enabled: true,
@@ -221,10 +233,14 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
           id: 'mock-msg-assistant-1', thread_id: 'mock-thread-1', role: 'assistant', sender: 'KinAI',
           content: 'The Eiffel Tower opened in 1887 and is 330 m tall.', attachments: [],
           created_at: new Date(Date.now() - 55000).toISOString(), summarized_into: null,
-          metrics: { first_token_ms: 300, total_ms: 1800, output_tokens: 18, tps: 12, model: 'local-fast-8b', slot: 'fast' },
+          metrics:
+            scenario === 'host-auto'
+              ? { first_token_ms: 400, total_ms: 2300, output_tokens: 18, tps: 12, model: 'local-balanced-33b', slot: 'balanced', auto: true }
+              : { first_token_ms: 300, total_ms: 1800, output_tokens: 18, tps: 12, model: 'local-fast-8b', slot: 'fast' },
         },
       ]
     : [];
+  const madeThreads: any[] = [];
   const calls: { cmd: string; args: any }[] = [];
   w.__mockCalls = calls;
   w.__mockConfig = cfg;
@@ -531,15 +547,25 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       writeMockInvites(rows);
       return row;
     },
-    list_threads: () =>
-      scenario
+    list_threads: () => [
+      ...madeThreads,
+      ...(scenario
         ? [{ id: 'mock-thread-1', title: 'Eiffel Tower', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), peer_id: 'host' }]
-        : [],
-    create_thread: (a: any) => ({
-      id: 'mock-thread-1', title: a?.title ?? 'New conversation',
-      created_at: new Date().toISOString(), updated_at: new Date().toISOString(), peer_id: 'host',
-    }),
-    load_messages: () => cannedMessages,
+        : []),
+    ],
+    // A conversation of its own, so that "New chat" can be exercised: it
+    // used to return the canned thread's id again, and the sidebar's
+    // keyed list threw on the duplicate.
+    create_thread: (a: any) => {
+      const t = {
+        id: `mock-thread-new-${madeThreads.length + 1}`, title: a?.title ?? 'New conversation',
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString(), peer_id: 'host',
+      };
+      madeThreads.unshift(t);
+      return t;
+    },
+    load_messages: (a: any) =>
+      String(a?.threadId ?? a?.thread_id ?? a?.id ?? 'mock-thread-1').startsWith('mock-thread-new-') ? [] : cannedMessages,
     // Long-thread scenario: one hit on an OLD message, far outside the
     // rendered page, so the jump has to widen the window to land on it.
     search_messages: () =>

@@ -5,6 +5,7 @@ pub mod activity;
 pub mod alarm;
 pub mod attachments;
 pub mod auth;
+pub mod auto;
 pub mod auto_update;
 pub mod changelog;
 pub mod commands;
@@ -160,6 +161,9 @@ pub struct HostInfo {
     /// Host changes the alarm of an existing reminder (0.2.161+) — gates
     /// the alarm switch on client peers.
     pub host_alarm_edit: bool,
+    /// Host knows `/auto` and has both of its models set up (0.2.162+) —
+    /// gates the auto entry in the client's model menu.
+    pub host_auto: bool,
 }
 
 pub type SharedState = Arc<AppState>;

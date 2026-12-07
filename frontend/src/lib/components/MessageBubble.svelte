@@ -167,11 +167,11 @@
   }
   const modelAbbrev = $derived(metrics?.model ? abbreviateModel(metrics.model) : '');
   /** Glyph + tooltip text for the slot — keeps the badge compact:
-   *  fast = ⚡, balanced = ⚖️, deep (shown as "uncensored") = 🔓. Empty slot label = no glyph
+   *  fast = ⚡, balanced (shown as "high") = 🧠, deep (shown as "uncensored") = 🔓. Empty slot label = no glyph
    *  (single-model setups don't need the visual cue). */
   function slotGlyph(slot: string | undefined): string {
     if (slot === 'fast') return '⚡';
-    if (slot === 'balanced') return '⚖️';
+    if (slot === 'balanced') return '🧠';
     if (slot === 'deep') return '🔓';
     return '';
   }
@@ -506,8 +506,8 @@
         <span>·</span>
         <span
           class="font-mono text-teal-300/70"
-          title="LLM model that produced this reply{metrics?.slot ? ` (${slotName(metrics.slot)} slot)` : ''} — full id: {metrics?.model}"
-        >{slotIcon ? slotIcon + ' ' : ''}{modelAbbrev}</span>
+          title="LLM model that produced this reply{metrics?.slot ? ` (${slotName(metrics.slot)} slot${metrics?.auto ? ', picked by auto' : ''})` : ''} — full id: {metrics?.model}"
+        >{metrics?.auto ? 'auto → ' : ''}{slotIcon ? slotIcon + ' ' : ''}{modelAbbrev}</span>
       {/if}
     </div>
     <!-- Actions get their OWN line, left-aligned under the metrics. They

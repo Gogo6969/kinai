@@ -30,6 +30,11 @@ pub struct ResolvedRoute<'cfg> {
     /// Without this, a bare `/deep` sent an empty user message to the
     /// model and got back junk / nothing.
     pub bare_switch: bool,
+    /// True when the conversation is on auto and KinAI — not the person —
+    /// chose `slot_label` for this message (see `crate::auto`). Travels
+    /// with the reply's metrics, so the composer can keep saying "auto"
+    /// while the badge under the answer names the model that gave it.
+    pub auto: bool,
 }
 
 /// Pick the LlmSettings that should serve `content`:
@@ -66,7 +71,25 @@ pub struct ResolvedRoute<'cfg> {
 /// in each thread's sticky slot, because renaming the key would mean
 /// migrating live family data for a cosmetic change. `/deep` keeps
 /// working for anyone with the habit.
-const COMMAND_ALIASES: &[(&str, &str)] = &[("uncensored", "deep")];
+///
+/// 2026-12-07: the balanced slot is called "high", because that is what it
+/// is used for — a model set to think longer than the fast one. The same
+/// rule as above: only the name changed, the key stays "balanced" in
+/// config.toml, in every stored message row and in each thread's sticky
+/// slot, and `/balanced` keeps working.
+const COMMAND_ALIASES: &[(&str, &str)] = &[("uncensored", "deep"), ("high", "balanced")];
+
+/// The command and the sticky value of a conversation in which KinAI picks
+/// the model for each message. Not a slot: it has no model of its own and
+/// resolves to `fast` or `balanced` per message.
+pub const AUTO: &str = "auto";
+
+/// Auto has something to choose between only when both of its models are
+/// set up. Without that it is not offered, and a conversation that is on
+/// auto simply uses the model there is.
+pub fn auto_available(cfg: &AppConfig) -> bool {
+    cfg.llm.is_active() && cfg.llm_balanced.is_active()
+}
 
 /// Rewrite a leading `/alias` to that slot's own `/command`, keeping
 /// whatever followed it and any leading whitespace. `None` when the
@@ -650,6 +673,7 @@ fn effective_slot<'cfg>(cfg: &'cfg AppConfig, wanted: &'static str) -> (&'static
     (wanted, slot_settings(cfg, wanted))
 }
 
+/// [`route_for_turn`] for a message without a document attached.
 pub async fn route_for<'cfg>(
     db: &crate::db::Db,
     cfg: &'cfg AppConfig,
@@ -657,11 +681,82 @@ pub async fn route_for<'cfg>(
     thread_id: &str,
     content: &str,
 ) -> ResolvedRoute<'cfg> {
-    // Map `/uncensored` onto the internal `/deep` before anything else
-    // reads the text (see COMMAND_ALIASES).
+    route_for_turn(db, cfg, peer_id, thread_id, content, false).await
+}
+
+/// The model for one message of a conversation that is on auto: `balanced`
+/// when the message, or one of the few before it, needs working out, else
+/// `fast` (the rules are in `crate::auto`). With only one of the two set up
+/// there is nothing to choose and the usual default applies.
+///
+/// `raw` is the message as the person sent it — at this point it is
+/// usually stored already, so the newest stored message is left out when
+/// it is this one.
+async fn auto_slot<'cfg>(
+    db: &crate::db::Db,
+    cfg: &'cfg AppConfig,
+    peer_id: &str,
+    thread_id: &str,
+    raw: &str,
+    question: &str,
+    has_document: bool,
+) -> (&'static str, &'cfg LlmSettings) {
+    if !auto_available(cfg) {
+        return effective_slot(cfg, "fast");
+    }
+    let mut earlier = db
+        .recent_user_texts(peer_id, thread_id, crate::auto::HOLD_TURNS as i64 + 1)
+        .await
+        .unwrap_or_default();
+    if earlier.first().is_some_and(|newest| newest.trim() == raw.trim()) {
+        earlier.remove(0);
+    }
+    match crate::auto::pick(question, &earlier, has_document) {
+        Some(why) => {
+            tracing::info!("auto: high ({why})");
+            ("balanced", &cfg.llm_balanced)
+        }
+        None => {
+            tracing::debug!("auto: fast");
+            ("fast", &cfg.llm)
+        }
+    }
+}
+
+/// Which model serves this message, and what is left of the message once
+/// a leading model command is taken off. `has_document` says whether a
+/// file (not a picture) came with it; only the auto choice uses that.
+pub async fn route_for_turn<'cfg>(
+    db: &crate::db::Db,
+    cfg: &'cfg AppConfig,
+    peer_id: &str,
+    thread_id: &str,
+    content: &str,
+    has_document: bool,
+) -> ResolvedRoute<'cfg> {
+    let raw = content;
+    // Map `/uncensored` and `/high` onto the internal `/deep` and
+    // `/balanced` before anything else reads the text (see COMMAND_ALIASES).
     let aliased = rewrite_slot_alias(content);
     let content: &str = aliased.as_deref().unwrap_or(content);
     let lower = content.trim_start().to_ascii_lowercase();
+
+    // `/auto …`: from now on KinAI picks the model for each message of
+    // this conversation, starting with this one.
+    {
+        let prefix = format!("/{AUTO}");
+        if lower == prefix || lower.starts_with(&format!("{prefix} ")) || lower.starts_with(&format!("{prefix}\n")) {
+            let stripped = strip_prefix(content, &prefix);
+            let _ = db.set_thread_active_slot(peer_id, thread_id, Some(AUTO)).await;
+            let bare_switch = stripped.trim().is_empty();
+            let (label, settings) = if bare_switch {
+                effective_slot(cfg, "fast")
+            } else {
+                auto_slot(db, cfg, peer_id, thread_id, raw, &stripped, has_document).await
+            };
+            return ResolvedRoute { settings, stripped_content: stripped, slot_label: label, bare_switch, auto: true };
+        }
+    }
 
     // Explicit `/fast …` / `/balanced …` / `/deep …` prefix: route there,
     // persist as the thread's sticky slot.
@@ -678,7 +773,7 @@ pub async fn route_for<'cfg>(
             let _ = db.set_thread_active_slot(peer_id, thread_id, Some(slot)).await;
             let (label, settings) = effective_slot(cfg, slot);
             let bare_switch = stripped.trim().is_empty();
-            return ResolvedRoute { settings, stripped_content: stripped, slot_label: label, bare_switch };
+            return ResolvedRoute { settings, stripped_content: stripped, slot_label: label, bare_switch, auto: false };
         }
     }
 
@@ -688,6 +783,16 @@ pub async fn route_for<'cfg>(
         .await
         .ok()
         .flatten();
+    if sticky.as_deref() == Some(AUTO) {
+        let (label, settings) = auto_slot(db, cfg, peer_id, thread_id, raw, content, has_document).await;
+        return ResolvedRoute {
+            settings,
+            stripped_content: content.to_string(),
+            slot_label: label,
+            bare_switch: false,
+            auto: true,
+        };
+    }
     if let Some(s) = sticky.as_deref() {
         if let Some(slot) = SLOTS.iter().find(|x| **x == s) {
             if slot_settings(cfg, slot).is_active() {
@@ -696,6 +801,7 @@ pub async fn route_for<'cfg>(
                     stripped_content: content.to_string(),
                     slot_label: slot,
                     bare_switch: false,
+                    auto: false,
                 };
             }
         }
@@ -704,7 +810,7 @@ pub async fn route_for<'cfg>(
     // Global default — first active slot in priority order (fast, then
     // balanced, then deep); fast when nothing is active (fails loudly).
     let (label, settings) = effective_slot(cfg, "fast");
-    ResolvedRoute { settings, stripped_content: content.to_string(), slot_label: label, bare_switch: false }
+    ResolvedRoute { settings, stripped_content: content.to_string(), slot_label: label, bare_switch: false, auto: false }
 }
 
 /// Confirmation text for a bare `/fast` / `/balanced` / `/deep` mode
@@ -735,6 +841,9 @@ pub fn switch_confirmation(
     route: &ResolvedRoute,
     wanted_alive: Option<bool>,
 ) -> String {
+    if route.auto {
+        return auto_confirmation(cfg);
+    }
     let label = route.slot_label;
     let name = slot_display_name(label);
     // Show the model the way the rest of the UI does. llama-server reports
@@ -743,11 +852,14 @@ pub fn switch_confirmation(
     // filesystem path dumped into the family's chat. The per-message footer
     // has always abbreviated; this line did not.
     let model = display_model_name(&route.settings.model);
-    let others: Vec<String> = SLOTS
+    let mut others: Vec<String> = SLOTS
         .iter()
         .filter(|s| **s != label && slot_settings(cfg, s).is_active())
         .map(|s| format!("`/{}`", slot_display_name(s)))
         .collect();
+    if auto_available(cfg) {
+        others.push(format!("`/{AUTO}`"));
+    }
     let mut msg = if others.is_empty() {
         format!("Switched to the **{name}** model (`{model}`).")
     } else {
@@ -776,6 +888,29 @@ Your messages will automatically use another available model until it's back.",
         }
     }
     msg
+}
+
+/// What a bare `/auto` answers. Says what auto does in one breath, and how
+/// to see and overrule its choice — an automatic pick nobody can check is
+/// the kind of thing people stop trusting.
+pub fn auto_confirmation(cfg: &AppConfig) -> String {
+    if !auto_available(cfg) {
+        let (label, settings) = effective_slot(cfg, "fast");
+        return format!(
+            "**Auto** picks between the fast and the high model, and only one of the two is set up here — \
+your messages go to the **{}** model (`{}`).",
+            slot_display_name(label),
+            display_model_name(&settings.model)
+        );
+    }
+    format!(
+        "Switched to **auto**: KinAI picks the model for each message in this conversation — \
+**fast** (`{}`) for everyday questions, **high** (`{}`) when a message needs working out \
+(maths, a comparison, a plan, code, a long text or a document, or when you write \"think\" or \"step by step\"). \
+The badge under each answer shows which one answered. `/fast` or `/high` sets one model for this conversation.",
+        display_model_name(&cfg.llm.model),
+        display_model_name(&cfg.llm_balanced.model)
+    )
 }
 
 /// Remove a leading slash command (`/fast` / `/deep`) plus the one
@@ -1030,11 +1165,14 @@ pub fn help_markdown(cfg: &AppConfig) -> String {
             let m = &slot_settings(cfg, slot).model;
             let line = match **slot {
                 "fast" => format!("`/fast` — the everyday model (`{m}`), answers instantly\n"),
-                "balanced" => format!("`/balanced` — the middle ground (`{m}`): smarter than fast, still quick\n"),
+                "balanced" => format!("`/high` — thinks longer before it answers (`{m}`): for questions that need working out\n"),
                 "online" => format!("`/online` — an online model (`{m}`) on someone else's servers: use it when the question needs more than the models at home can give. What you type goes over the internet\n"),
                 _ => format!("`/uncensored` — the uncensored model (`{m}`): answers what the others decline, slower\n"),
             };
             out.push_str(&line);
+        }
+        if auto_available(cfg) {
+            out.push_str("`/auto` — KinAI picks fast or high for each message; new conversations start this way\n");
         }
     }
 
@@ -1081,11 +1219,14 @@ pub fn help_html(cfg: &AppConfig) -> String {
             let m = esc(&slot_settings(cfg, slot).model);
             let line = match **slot {
                 "fast" => format!("<code>/fast</code> — the everyday model (<code>{m}</code>), answers instantly\n"),
-                "balanced" => format!("<code>/balanced</code> — the middle ground (<code>{m}</code>): smarter than fast, still quick\n"),
+                "balanced" => format!("<code>/high</code> — thinks longer before it answers (<code>{m}</code>): for questions that need working out\n"),
                 "online" => format!("<code>/online</code> — an online model (<code>{m}</code>) on someone else's servers: use it when the question needs more than the models at home can give. What you type goes over the internet\n"),
                 _ => format!("<code>/uncensored</code> — the uncensored model (<code>{m}</code>): answers what the others decline, slower\n"),
             };
             out.push_str(&line);
+        }
+        if auto_available(cfg) {
+            out.push_str("<code>/auto</code> — KinAI picks fast or high for each message; new conversations start this way\n");
         }
     }
 
@@ -1250,9 +1391,118 @@ mod routing_tests {
     #[test]
     fn the_deep_slot_is_named_uncensored_and_the_others_keep_their_keys() {
         assert_eq!(slot_display_name("deep"), "uncensored");
-        for s in ["fast", "balanced", "online"] {
+        assert_eq!(slot_display_name("balanced"), "high");
+        for s in ["fast", "online"] {
             assert_eq!(slot_display_name(s), s);
         }
+    }
+
+    #[tokio::test]
+    async fn high_is_the_name_of_the_balanced_slot_and_balanced_still_works() {
+        let db = fresh_db().await;
+        let cfg = cfg_three_slots();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t.id, "/high what's on tonight?").await;
+        assert_eq!(r.slot_label, "balanced", "the key is unchanged");
+        assert_eq!(r.settings.model, "balanced-33b");
+        assert_eq!(r.stripped_content, "what's on tonight?");
+        assert!(!r.auto);
+        assert_eq!(db.thread_active_slot("host", &t.id).await.unwrap().as_deref(), Some("balanced"));
+        // The old command is an alias for good.
+        let t2 = db.create_thread("host", Some("t2")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t2.id, "/balanced").await;
+        assert_eq!(r.slot_label, "balanced");
+        assert!(r.bare_switch);
+        let said = switch_confirmation(&cfg, &r, Some(true));
+        assert!(said.contains("**high**") && !said.contains("**balanced**"), "{said}");
+        assert!(said.contains("`/auto`"), "auto is offered as a way back: {said}");
+        // Words that merely start like it are left alone.
+        assert_eq!(rewrite_slot_alias("/highway to the coast"), None);
+    }
+
+    #[tokio::test]
+    async fn a_new_conversation_is_on_auto_and_picks_per_message() {
+        let db = fresh_db().await;
+        let cfg = cfg_three_slots();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        assert_eq!(db.thread_active_slot("host", &t.id).await.unwrap().as_deref(), Some(AUTO));
+
+        // The app stores the message first, then asks for the route.
+        let say = |text: &'static str| {
+            let db = &db;
+            let cfg = &cfg;
+            let id = t.id.clone();
+            async move {
+                db.append_message(&id, "user", "You", text, &[]).await.unwrap();
+                let r = route_for(db, cfg, "host", &id, text).await;
+                (r.slot_label, r.auto)
+            }
+        };
+        assert_eq!(say("what's the weather tomorrow?").await, ("fast", true));
+        assert_eq!(say("compare a heat pump with a gas boiler").await, ("balanced", true));
+        // The next three stay on high, the fourth is back on fast.
+        assert_eq!(say("and in winter?").await, ("balanced", true));
+        assert_eq!(say("and in summer?").await, ("balanced", true));
+        assert_eq!(say("ok").await, ("balanced", true));
+        assert_eq!(say("thanks").await, ("fast", true));
+        // The conversation itself stays on auto throughout.
+        assert_eq!(db.thread_active_slot("host", &t.id).await.unwrap().as_deref(), Some(AUTO));
+
+        // A document goes to high whatever the text says.
+        db.append_message(&t.id, "user", "You", "what does it say?", &[]).await.unwrap();
+        let r = route_for_turn(&db, &cfg, "host", &t.id, "what does it say?", true).await;
+        assert_eq!((r.slot_label, r.auto), ("balanced", true));
+    }
+
+    #[tokio::test]
+    async fn fast_and_high_overrule_auto_and_auto_brings_it_back() {
+        let db = fresh_db().await;
+        let cfg = cfg_three_slots();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t.id, "/fast").await;
+        assert!(r.bare_switch && !r.auto);
+        let r = route_for(&db, &cfg, "host", &t.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!((r.slot_label, r.auto), ("fast", false), "the person said fast");
+
+        let r = route_for(&db, &cfg, "host", &t.id, "/auto").await;
+        assert!(r.bare_switch && r.auto);
+        let said = switch_confirmation(&cfg, &r, Some(true));
+        assert!(said.starts_with("Switched to **auto**"), "{said}");
+        assert!(said.contains("balanced-33b") && said.contains("`/fast`") && said.contains("`/high`"), "{said}");
+        let r = route_for(&db, &cfg, "host", &t.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!((r.slot_label, r.auto), ("balanced", true));
+
+        // `/auto` with a question: switches and answers in one go.
+        let t2 = db.create_thread("host", Some("t2")).await.unwrap();
+        db.set_thread_active_slot("host", &t2.id, Some("deep")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t2.id, "/auto what is 17 * 23?").await;
+        assert_eq!((r.slot_label, r.auto, r.bare_switch), ("balanced", true, false));
+        assert_eq!(r.stripped_content, "what is 17 * 23?");
+        assert_eq!(db.thread_active_slot("host", &t2.id).await.unwrap().as_deref(), Some(AUTO));
+    }
+
+    #[tokio::test]
+    async fn a_conversation_from_before_auto_keeps_answering_with_fast() {
+        let db = fresh_db().await;
+        let cfg = cfg_three_slots();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        // What such a row looks like: no value at all.
+        db.set_thread_active_slot("host", &t.id, None).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!((r.slot_label, r.auto), ("fast", false));
+    }
+
+    #[tokio::test]
+    async fn auto_with_only_one_of_its_models_uses_what_there_is() {
+        let db = fresh_db().await;
+        let mut cfg = cfg_three_slots();
+        cfg.llm_balanced.enabled = false;
+        assert!(!auto_available(&cfg));
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!(r.slot_label, "fast");
+        assert!(auto_confirmation(&cfg).contains("only one of the two is set up"));
+        assert!(!help_markdown(&cfg).contains("/auto"));
     }
 
     #[tokio::test]
@@ -1501,13 +1751,15 @@ mod routing_tests {
     fn help_lists_all_three_when_active() {
         let cfg = cfg_three_slots();
         let md = help_markdown(&cfg);
-        assert!(md.contains("/fast") && md.contains("/balanced") && md.contains("/uncensored"));
+        assert!(md.contains("/fast") && md.contains("/high") && md.contains("/uncensored"));
+        assert!(md.contains("`/auto`"), "auto is offered when fast and high are both set up");
+        assert!(!md.contains("/balanced"), "the old name is no longer taught: {md}");
         // The deep slot is advertised under its user-facing name; /deep still
         // routes (see COMMAND_ALIASES) but is no longer what the help teaches.
         assert!(!md.contains("`/deep`"));
         assert!(md.contains("balanced-33b"));
         let html = help_html(&cfg);
-        assert!(html.contains("/balanced") && html.contains("balanced-33b"));
+        assert!(html.contains("/high") && html.contains("/auto") && html.contains("balanced-33b"));
         // Telegram renders the HTML help — it must carry the rename too.
         assert!(html.contains("/uncensored") && !html.contains("<code>/deep</code>"));
     }
@@ -1918,7 +2170,7 @@ mod failover_scenario_tests {
         assert!(down.contains("**uncensored** (`qwen3.8-27b-uncensored`)"), "{down}");
         assert!(down.ends_with("instead._\n\n"), "{down}");
         let balanced = failover_notice("balanced", &Unavailable::Down, "deep", &s);
-        assert!(balanced.contains("The **balanced** model"), "{balanced}");
+        assert!(balanced.contains("The **high** model"), "{balanced}");
         let planned = failover_notice(
             "fast",
             &Unavailable::Maintenance { until: chrono::Utc::now() + chrono::Duration::minutes(20) },

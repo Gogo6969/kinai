@@ -1449,8 +1449,8 @@
     )}
 
     {@render modelCard(
-      'Balanced model (optional)',
-      'The middle ground — smarter than fast, quicker than deep. Reachable as `/balanced` in chat. Leave Base URL empty to disable.',
+      'High model (optional)',
+      'For questions that need working out: a model that thinks longer than the fast one. Reachable as `/high` in chat (`/balanced` still works). With fast and high both set up, new conversations start on `/auto` — KinAI picks one of the two for each message. Leave Base URL empty to disable.',
       'balanced',
       () => llmBalanced,
       (v) => (llmBalanced = v)
