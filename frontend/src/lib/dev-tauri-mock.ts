@@ -340,7 +340,31 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
         return [];
       }
     },
-    reminder_action: () => null,
+    // Done, Stop and Delete act on the fixture, the way the host does, so
+    // the Calendar's buttons can be followed in a plain browser. (Snooze
+    // only records the call.)
+    reminder_action: (a) => {
+      let rows = w.__mockReminders;
+      if (!rows) {
+        try {
+          rows = JSON.parse(localStorage.getItem('__mockReminders') ?? '[]');
+        } catch {
+          rows = [];
+        }
+      }
+      const row = (rows ?? []).find((r: { id: string }) => r.id === a?.id);
+      (w.__mockReminderActions ??= []).push({ id: a?.id, action: a?.action });
+      if (!row) return null;
+      if (a?.action === 'delete') {
+        w.__mockReminders = rows.filter((r: { id: string }) => r.id !== a.id);
+        return null;
+      }
+      if (row.status === 'done' || row.status === 'cancelled') throw 'That reminder is already done.';
+      if (a?.action === 'ack' && !row.repeat) row.status = 'done';
+      if (a?.action === 'stop') row.status = 'cancelled';
+      w.__mockReminders = rows;
+      return { ...row };
+    },
     // The alarm switch: change the fixture row and hand it back, the way
     // the host does. A finished reminder is refused, as on the host.
     set_reminder_alarm: (a) => {

@@ -1179,6 +1179,19 @@ mod tests {
         assert_eq!(list_for_peer(&pool, "ALICE", false).await.unwrap().len(), 6);
     }
 
+    /// The Calendar offers Done on a reminder that is still to come.
+    #[tokio::test]
+    async fn an_upcoming_reminder_marked_done_never_reminds() {
+        let pool = fresh_pool().await;
+        let r = seed(&pool, "ALICE", "early bird", at(Duration::hours(1))).await;
+        let done = apply_action(&pool, "ALICE", &r.id, "ack", 0).await.unwrap().expect("the row comes back");
+        assert_eq!(done.status, STATUS_DONE);
+        // Its time comes and goes: nothing is due.
+        assert!(lease_due(&pool, Utc::now() + Duration::hours(2)).await.unwrap().is_empty());
+        // Done twice is a refusal, not a second effect.
+        assert!(apply_action(&pool, "ALICE", &r.id, "ack", 0).await.is_err());
+    }
+
     #[tokio::test]
     async fn a_finished_reminder_is_findable_so_cancel_can_say_so() {
         let pool = fresh_pool().await;

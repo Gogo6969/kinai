@@ -357,6 +357,21 @@
               {/if}
             </div>
           {:else}
+            {#if r.status === 'scheduled' && !r.repeat}
+              <!-- Finished before its time: Done, not Delete — the entry
+                   moves to the Done section and stays as a record, and it
+                   will not remind any more. A repeating reminder has no
+                   Done before it is due: there is nothing of this
+                   occurrence to finish yet, and Stop ends the series. -->
+              <button
+                class="kin-btn-ghost text-teal-300/80 hover:text-teal-300"
+                onclick={() => act(r.id, 'ack')}
+                disabled={pending.includes(r.id)}
+                title="Mark as done — it will not remind you"
+              >
+                <Check size={14} /> Done
+              </button>
+            {/if}
             {#if r.repeat && r.status !== 'done' && r.status !== 'cancelled'}
               <!-- A snoozed repeat is `scheduled` until it comes back (0.2.130),
                    so it lands here rather than in the cluster above. Ending
