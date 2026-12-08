@@ -5,6 +5,27 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.163] — 2026-12-08
+
+### Added
+
+- **Done on an upcoming reminder.** In the Calendar a reminder that was
+  still to come could only be deleted. It now has a Done button: the
+  entry moves to the Done section, stays there as a record, and does not
+  remind any more. A repeating reminder keeps Stop instead — Done on it
+  appears, as before, when an occurrence is due.
+
+### Changed
+
+- **Auto is the default in Telegram.** A Telegram chat is one long
+  conversation, so one that began before `/auto` existed stayed on the
+  fast model until someone typed `/auto`. A chat without a model setting
+  now goes to auto with its next message; a chat where somebody chose a
+  model with `/fast`, `/high`, `/uncensored` or `/online` keeps it.
+
+Tried in a demo build on the Mac; Windows and Linux have not been tried
+yet.
+
 ## [0.2.162] — 2026-12-07
 
 ### Added
