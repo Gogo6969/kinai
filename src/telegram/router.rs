@@ -332,6 +332,16 @@ async fn run_turn_for_peer<R: Runtime>(
         .upsert_thread(peer_id, &thread_id, "Telegram")
         .await
         .ok();
+    // Auto is the default in Telegram. A new conversation starts on it
+    // anyway, but a Telegram chat is one long conversation, and one from
+    // before auto existed has no setting — in the app such a conversation
+    // stays on the fast model, here it would mean that nobody in Telegram
+    // ever gets auto without typing `/auto` first. So a chat that has no
+    // setting gets auto; one where somebody chose a model keeps it.
+    let _ = state
+        .db
+        .set_thread_slot_if_unset(peer_id, &thread_id, crate::slash::AUTO)
+        .await;
 
     // /voice — per-chat opt-in for spoken replies. Shared logic with the
     // in-app chat paths (see voice_command_reply); the exchange is

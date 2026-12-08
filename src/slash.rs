@@ -1493,6 +1493,28 @@ mod routing_tests {
     }
 
     #[tokio::test]
+    async fn a_telegram_chat_without_a_setting_gets_auto_and_a_chosen_model_stays() {
+        let db = fresh_db().await;
+        let cfg = cfg_three_slots();
+        // A chat from before auto: no setting. Telegram gives it auto.
+        let old = db.create_thread("host", Some("Telegram")).await.unwrap();
+        db.set_thread_active_slot("host", &old.id, None).await.unwrap();
+        assert!(db.set_thread_slot_if_unset("host", &old.id, AUTO).await.unwrap());
+        let r = route_for(&db, &cfg, "host", &old.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!((r.slot_label, r.auto), ("balanced", true));
+        // The second message of the chat changes nothing.
+        assert!(!db.set_thread_slot_if_unset("host", &old.id, AUTO).await.unwrap());
+        // A chat where somebody typed /fast keeps answering with fast.
+        let chosen = db.create_thread("host", Some("Telegram")).await.unwrap();
+        db.set_thread_active_slot("host", &chosen.id, Some("fast")).await.unwrap();
+        assert!(!db.set_thread_slot_if_unset("host", &chosen.id, AUTO).await.unwrap());
+        let r = route_for(&db, &cfg, "host", &chosen.id, "compare a heat pump with a gas boiler").await;
+        assert_eq!((r.slot_label, r.auto), ("fast", false));
+        // Somebody else's conversation is not touched.
+        assert!(!db.set_thread_slot_if_unset("another-member", &old.id, "fast").await.unwrap());
+    }
+
+    #[tokio::test]
     async fn auto_with_only_one_of_its_models_uses_what_there_is() {
         let db = fresh_db().await;
         let mut cfg = cfg_three_slots();

@@ -237,6 +237,25 @@ pub async fn thread_active_slot(
     Ok(row.and_then(|r| r.try_get::<Option<String>, _>("active_slot").ok().flatten()))
 }
 
+/// Give a conversation that has no model setting this one; a conversation
+/// that has one — someone chose it — is left alone. True when it was set.
+pub async fn set_thread_slot_if_unset(
+    pool: &SqlitePool,
+    peer_id: &str,
+    id: &str,
+    slot: &str,
+) -> Result<bool> {
+    let r = sqlx::query(
+        "UPDATE threads SET active_slot = ?1 WHERE id = ?2 AND peer_id = ?3 AND active_slot IS NULL",
+    )
+    .bind(slot)
+    .bind(id)
+    .bind(peer_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
 /// What the person wrote in this conversation most recently, newest first:
 /// the text of up to `limit` of their messages. For the auto model choice,
 /// which looks a few messages back (`crate::auto::pick`).
