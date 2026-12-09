@@ -1,51 +1,51 @@
 {
-  "version": "0.2.161",
-  "notes": "## KinAI v0.2.161\n\nAll KinAI binaries are open-source and run 100% locally.\n\n**Connected to a family host?** Your KinAI will pick this update\nup automatically from the host within ~4 hours, no need to\ndownload from here. If the host is offline you can install\ndirectly:\n\n- **macOS Apple Silicon**: `KinAI_*_aarch64.dmg`\n- **macOS Intel**: `KinAI_*_x64.dmg`\n- **Windows x64**: `KinAI_*_x64-setup.exe` (or `KinAI_*_x64_en-US.msi`)\n- **Linux x64**: `KinAI_*_amd64.AppImage` (auto-updates; `.deb`/`.rpm` also available but update manually)",
-  "pub_date": "2026-12-05T20:29:29.658Z",
+  "version": "0.2.163",
+  "notes": "## KinAI v0.2.163\n\nAll KinAI binaries are open-source and run 100% locally.\n\n**Connected to a family host?** Your KinAI will pick this update\nup automatically from the host within ~4 hours, no need to\ndownload from here. If the host is offline you can install\ndirectly:\n\n- **macOS Apple Silicon**: `KinAI_*_aarch64.dmg`\n- **macOS Intel**: `KinAI_*_x64.dmg`\n- **Windows x64**: `KinAI_*_x64-setup.exe` (or `KinAI_*_x64_en-US.msi`)\n- **Linux x64**: `KinAI_*_amd64.AppImage` (auto-updates; `.deb`/`.rpm` also available but update manually)",
+  "pub_date": "2026-12-09T02:42:50.119Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2JBamN6TGoweHlsSTAvRXpBY1NsV0dHUDJQWWpiV2pTMkNTT2dGTWVBM2hoRmJJQnZ2aEZBUjRIVUpwbmhrc3ZQWXd4dzViZWY0c0hYckd3eFA1MGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk5ODE4CWZpbGU6S2luQUkuYXBwLnRhci5negp0blEvMWJLOTdGZ25hVlFZUXNvbWtYVWNWT2thOTNqZjlPSVZUVGdGQlVNNlQyYTdaRUNycWFnaUppSW9DVXRWOFlmOFFzUnI0NUFDeFBEeE95OC9BUT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1RXOThUZUhSZUhwb1dRK3F1ZFZ1SENINXlieWppSUU5YkN5RURWd0Q4aUNURWdZYnloemwyRVYrcElRNS9oR1FJQXNnV2lwMDlsQ2cwTVA2TkFQRkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgwODI2CWZpbGU6S2luQUkuYXBwLnRhci5negpvKzZUNXVpc1lUaXpEam81Y3c3bEtUcEo4dGNSditFUzI0UDN1bmo5ek9WRlJlNHdvRVdUVmlrRzdaZ01VaG5BSEo1NFZBRHZuTGI3Y0c1RndmNXdDQT09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_aarch64.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2JBamN6TGoweHlsSTAvRXpBY1NsV0dHUDJQWWpiV2pTMkNTT2dGTWVBM2hoRmJJQnZ2aEZBUjRIVUpwbmhrc3ZQWXd4dzViZWY0c0hYckd3eFA1MGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDk5ODE4CWZpbGU6S2luQUkuYXBwLnRhci5negp0blEvMWJLOTdGZ25hVlFZUXNvbWtYVWNWT2thOTNqZjlPSVZUVGdGQlVNNlQyYTdaRUNycWFnaUppSW9DVXRWOFlmOFFzUnI0NUFDeFBEeE95OC9BUT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1RXOThUZUhSZUhwb1dRK3F1ZFZ1SENINXlieWppSUU5YkN5RURWd0Q4aUNURWdZYnloemwyRVYrcElRNS9oR1FJQXNnV2lwMDlsQ2cwTVA2TkFQRkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgwODI2CWZpbGU6S2luQUkuYXBwLnRhci5negpvKzZUNXVpc1lUaXpEam81Y3c3bEtUcEo4dGNSditFUzI0UDN1bmo5ek9WRlJlNHdvRVdUVmlrRzdaZ01VaG5BSEo1NFZBRHZuTGI3Y0c1RndmNXdDQT09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VOTUE5YTJleEVuMjVTNDdtTi9Bc29vdjBEdkxVZ2s2YUN0UithRWpEZERKWHZNRDBGMUNpZmNaQlVrUUdZcVVpeGc0azNqVEtML2pSRzZ6bkdJelE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAwNDQ3CWZpbGU6S2luQUkuYXBwLnRhci5negpnNEdSa01ONlZOWWY5SDRtdG80RU5TWHFzQ1dZb3NkUDQxWUxsSVJwckFyOGRwd25QL2gyUTFFSHptRnZCOVhqN3ZWNld6dTZFQyt2MmYydWdRU1ZCQT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1hqQzVrdlRQeDF2dE1NY0YwOFdLMXdQNFZwWXkyMU90SGtpdUJKY1dubUlNeWdpREpHc1JrMlRLcjNxd3RWeXo5eUlMZkhhcVFrSUdpUlVkQVVQSWdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgxODc4CWZpbGU6S2luQUkuYXBwLnRhci5negpJTEJLZ3RVUy9xZHVldktUbmhjdlVjdVJPWHVOZUgraTNzaFlJekp3RDN2RGFCSjBJcHpjZHEva25ZT2t3TmVRdHRheHpYRjV1Qm9maXJaMGFiV3BBdz09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_x64.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VOTUE5YTJleEVuMjVTNDdtTi9Bc29vdjBEdkxVZ2s2YUN0UithRWpEZERKWHZNRDBGMUNpZmNaQlVrUUdZcVVpeGc0azNqVEtML2pSRzZ6bkdJelE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAwNDQ3CWZpbGU6S2luQUkuYXBwLnRhci5negpnNEdSa01ONlZOWWY5SDRtdG80RU5TWHFzQ1dZb3NkUDQxWUxsSVJwckFyOGRwd25QL2gyUTFFSHptRnZCOVhqN3ZWNld6dTZFQyt2MmYydWdRU1ZCQT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1hqQzVrdlRQeDF2dE1NY0YwOFdLMXdQNFZwWXkyMU90SGtpdUJKY1dubUlNeWdpREpHc1JrMlRLcjNxd3RWeXo5eUlMZkhhcVFrSUdpUlVkQVVQSWdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgxODc4CWZpbGU6S2luQUkuYXBwLnRhci5negpJTEJLZ3RVUy9xZHVldktUbmhjdlVjdVJPWHVOZUgraTNzaFlJekp3RDN2RGFCSjBJcHpjZHEva25ZT2t3TmVRdHRheHpYRjV1Qm9maXJaMGFiV3BBdz09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_x64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VPMXUrYTA0QytjZVVRZzh6RnZmcHBZaHNwZU12eHJjaHh4RVZ0SU5XMCtmd0xKVFhJMnk0T2crK2RzQnlSc1NXU2E5bndOS055ZGcwWEl0WXQ3a2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAxNzM4CWZpbGU6S2luQUlfMC4yLjE2MV94NjRfZW4tVVMubXNpCk9yekNkY3N5Zm5paGpnUUN2RXBaVlcxdzVUTmlZTXFKeDlHYWdyd3ZGQVRRNEhITGpFQ2ZETTFzaVpJQmVWVjBDV0E3QXVGQStGTEJHQ3NEdTdBaENBPT0K",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VPS2JxOUxmU0pkd2VUc0wyQ244R0pXcjcxZ2hDRk9hK05vVGxuWHhMQ0dmdXZOV3pCeFVBSXMwZExMZURza3VIRjNhSU9TQmJ6R3JYK242a0pKQ3d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgzMTYyCWZpbGU6S2luQUlfMC4yLjE2M194NjRfZW4tVVMubXNpClVkRDVqbFhtZUZ0TXJETUtxajg1S0E0eFFBaTIwUVRBWDNtZG9ncXNEcmtOVDRCRDlvU2RXNENzVHF6Z2ZvOURLOGwzemczNjlLWXh1M0JMMGo0MUNnPT0K",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_x64_en-US.msi"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VPMXUrYTA0QytjZVVRZzh6RnZmcHBZaHNwZU12eHJjaHh4RVZ0SU5XMCtmd0xKVFhJMnk0T2crK2RzQnlSc1NXU2E5bndOS055ZGcwWEl0WXQ3a2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAxNzM4CWZpbGU6S2luQUlfMC4yLjE2MV94NjRfZW4tVVMubXNpCk9yekNkY3N5Zm5paGpnUUN2RXBaVlcxdzVUTmlZTXFKeDlHYWdyd3ZGQVRRNEhITGpFQ2ZETTFzaVpJQmVWVjBDV0E3QXVGQStGTEJHQ3NEdTdBaENBPT0K",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VPS2JxOUxmU0pkd2VUc0wyQ244R0pXcjcxZ2hDRk9hK05vVGxuWHhMQ0dmdXZOV3pCeFVBSXMwZExMZURza3VIRjNhSU9TQmJ6R3JYK242a0pKQ3d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgzMTYyCWZpbGU6S2luQUlfMC4yLjE2M194NjRfZW4tVVMubXNpClVkRDVqbFhtZUZ0TXJETUtxajg1S0E0eFFBaTIwUVRBWDNtZG9ncXNEcmtOVDRCRDlvU2RXNENzVHF6Z2ZvOURLOGwzemczNjlLWXh1M0JMMGo0MUNnPT0K",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_x64_en-US.msi"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2VuZ2tBUzFxUzIrdnNaQUplTk9PUmJIbWJmMVY3TS9iZ0hKdzJNd3VhT1ZzVTJycmxqRVJDMTlXM0NKTzN5MUczT0l2K0dvUDJjRTFrUmNYQ0U4emdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAxNzM4CWZpbGU6S2luQUlfMC4yLjE2MV94NjQtc2V0dXAuZXhlCk4ranBIRVZGdUpnQll4MGx6TU0xSTczQU9Lc25CU3g1ek5NK1MvM2hCUHRUZTNBTHUweEZkWFVsQXlmS0I4QTFzcDQxNnJBNFFZQmJYQzVaZjYrdkNBPT0K",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1JSVVBaZDkrQXQ5WWtxalRyYXkwdlJzL2txWTFMaWp0ZUdlSTR5RDNZcHBWOVBJYkFxOTdFRXhpbjY1NXNhcjdWWFgvRWlXakRkL3VGdkVDeFl5UEEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzgzMTYyCWZpbGU6S2luQUlfMC4yLjE2M194NjQtc2V0dXAuZXhlCk5TSTVhUmh1ZzF6TUpRSU1paGlPUjFOeFBqeEluNC9FZ293WlJDZTFVSnN5SGd0Q3cxSVBUVnBzU0ZZZkdzbHJSSUcxcmZYczk5YWNjbDUwTW9kT0JnPT0K",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2RKTXQxbFpiRTlQSnVRQnp2Uk9uekNPYTZxeGhwYm54M0U5QUdJNloySzVWMjJFeDFXcjQ3OFdZOWpaTjRzNUlsQWVxeEREM2xDWThFeEtUZXBEWGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAyNTU5CWZpbGU6S2luQUlfMC4yLjE2MV9hbWQ2NC5BcHBJbWFnZQo1ZWRObk5CTFFXTWExN0UvRUFlZkhMYTFyaFJOSjNWV2haemxLS0V4Y0tVSVQ5amRraysycyt5RzdLV0JXVGVwYlFmU25SQWlRMkVvd0RVdlBsOFVEQT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1FXZ1BNdWovUHFmTmZHeHpxY0J0V0JUQWxSdXFoVlhXWWF5QzlQRXkxTlFVdjZnSlMxd0g1WHpKRlprY2pLNFZIbkUwYzNoVmdETDRaRG1DeFBpZkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzg0MTU4CWZpbGU6S2luQUlfMC4yLjE2M19hbWQ2NC5BcHBJbWFnZQo4K2pvWHpkeEFDWDg4UzJOK1QwTTF2NEI1SFpGQlBHOFJBcEhsSTRDSHgyVGdDVWZmamZUdVgxZ2U0cm1xTi9Lc0RsNlpzSEl1U0p3bTROQXRHNVVCdz09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_amd64.AppImage"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2RKTXQxbFpiRTlQSnVRQnp2Uk9uekNPYTZxeGhwYm54M0U5QUdJNloySzVWMjJFeDFXcjQ3OFdZOWpaTjRzNUlsQWVxeEREM2xDWThFeEtUZXBEWGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAyNTU5CWZpbGU6S2luQUlfMC4yLjE2MV9hbWQ2NC5BcHBJbWFnZQo1ZWRObk5CTFFXTWExN0UvRUFlZkhMYTFyaFJOSjNWV2haemxLS0V4Y0tVSVQ5amRraysycyt5RzdLV0JXVGVwYlFmU25SQWlRMkVvd0RVdlBsOFVEQT09Cg==",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1FXZ1BNdWovUHFmTmZHeHpxY0J0V0JUQWxSdXFoVlhXWWF5QzlQRXkxTlFVdjZnSlMxd0g1WHpKRlprY2pLNFZIbkUwYzNoVmdETDRaRG1DeFBpZkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzg0MTU4CWZpbGU6S2luQUlfMC4yLjE2M19hbWQ2NC5BcHBJbWFnZQo4K2pvWHpkeEFDWDg4UzJOK1QwTTF2NEI1SFpGQlBHOFJBcEhsSTRDSHgyVGdDVWZmamZUdVgxZ2U0cm1xTi9Lc0RsNlpzSEl1U0p3bTROQXRHNVVCdz09Cg==",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_amd64.AppImage"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1RFbk1ab2NQRmdJcTYrNWRKcWdrcjNWeERFRFoxOFg1OWhHcmtkQXk3OW5PUGxHcXE2aWx2WkZkQUtONFRqVFhQa2lEUkhPV2NEdlhlNExsZUxrQ1FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAyNTU5CWZpbGU6S2luQUlfMC4yLjE2MV9hbWQ2NC5kZWIKZS9lc21NNGJvZGlMaE9ORkxKTXdLeS9IZitsSklrOWRLUGlBanNPNE4xZjJ3cURwSjUzdCtXU1N2TExrZUZtbFErY25GV2hZRUNSWUVZSU9mWDFDQ0E9PQo=",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI_0.2.161_amd64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2M3U0Z1ajFmdld6cmh0V1RWNXo1K2pjME5BVHIzZzVka3Y2N2E1d0RxeWxFRlAwNzlZODdza3IzR0Q0Z3RqZkhNcFBNWEpnc1BrYStxcC9VazZabmc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzg0MTU4CWZpbGU6S2luQUlfMC4yLjE2M19hbWQ2NC5kZWIKcnFza3RDcDlaUHExSWtMYUNmaURPRWdRcFJ4UzU5Q3JYYlJoUFY4bW1KSkNyNnRYYVRLT0VJS0Zybm1kZWNTQUhkb3M2QnQ4ZmUxWGdvZ1ZXbnBwQXc9PQo=",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI_0.2.163_amd64.deb"
     },
     "linux-x86_64-rpm": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb2RQUWdGTG9WbkxYNTc2V0tIQ3ByL0xPOFNCTDlHS0w4S29kZXJKcERua0pyK1VjMkRRU01uVzNhUnpPZzJ2elRUL0ZqdU1VMVFCTGp5N0xqZDNYTkFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTAyNTU5CWZpbGU6S2luQUktMC4yLjE2MS0xLng4Nl82NC5ycG0KL2xtWVdOMVA1ZEE2cG1ZenRBb3NUY1JFQzJaSGZXZE41K2FOQWJDNUVMaEFJRW8zT3piRURLend0eS8rNWJYWERhTmdmNm9zVk9MSHlBTEdJUHNGQ2c9PQo=",
-      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.161/KinAI-0.2.161-1.x86_64.rpm"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUnkwZHBOVkJJb1lQaGpqRjQ4dVNGa3Q0ZTEzS1h6UEVVUU0yek4zb3E2NGg0OFNWcXZqYlQ2bERXbW1oWDZ6Vk5WeGRDODNvbGw3emxYNk1jMWlZYnBUaW5xaHgvWmdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzg0MTU4CWZpbGU6S2luQUktMC4yLjE2My0xLng4Nl82NC5ycG0KVW9Bd1pnR0pzY2RtRmh2NDBQK2dKSDg3OHRWN1B1bjRrU1l3S0tGNjJ2YkE5YmxSOTZiNUdISkQ5U2doMzU4SXJKMFVFZkR6VHkwcFBwMlczdWVmQ2c9PQo=",
+      "url": "https://github.com/Gogo6969/kinai/releases/download/v0.2.163/KinAI-0.2.163-1.x86_64.rpm"
     }
   }
 }
