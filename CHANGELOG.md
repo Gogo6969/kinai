@@ -5,6 +5,16 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.164] — 2026-12-10
+
+### Fixed
+
+- **"Show more" in the reminder popup closed again by itself** — after a
+  few seconds, at most twenty. The popup checks every 20 seconds whether
+  its reminders changed elsewhere, and each check counted as a new
+  reminder, which always starts collapsed. The full text now stays open
+  until you snooze the reminder, press Done, or move to another one.
+
 ## [0.2.163] — 2026-12-08
 
 ### Added
