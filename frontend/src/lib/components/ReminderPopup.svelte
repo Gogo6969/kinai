@@ -150,8 +150,16 @@
     if (!expanded) overflows = el.scrollHeight > el.clientHeight + 1;
   });
   // A new reminder starts collapsed, however the last one was left.
+  //
+  // Keyed on the id as a plain string, not on the row. The popup re-reads
+  // its reminders every 20 seconds (see above) and every read hands back
+  // a NEW object for the same reminder; an effect that read `current?.id`
+  // still depended on `current` itself, ran on every new object, and
+  // folded "Show more" shut at the next 20-second mark (0.2.161 – 0.2.163).
+  // A derived string that comes out the same does not wake the effect.
+  const currentId = $derived(current?.id ?? null);
   $effect(() => {
-    void current?.id;
+    void currentId;
     expanded = false;
   });
 
