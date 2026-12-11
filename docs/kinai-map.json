@@ -1,22 +1,22 @@
 {
-  "generated_at": "2026-12-09T02:44:57+00:00",
-  "version": "0.2.163",
+  "generated_at": "2026-12-11T00:32:04+00:00",
+  "version": "0.2.164",
   "repo": {
     "name": "KinAI",
     "url": "https://github.com/Gogo6969/kinai",
     "first_commit": "2026-05-16",
-    "commits": 478,
-    "head": "d039e93"
+    "commits": 481,
+    "head": "351a6bf"
   },
   "totals": {
     "rust_files": 79,
     "rust_lines": 43921,
     "frontend_files": 43,
-    "frontend_lines": 16622,
+    "frontend_lines": 16630,
     "unit_tests": 546,
     "integration_test_files": 22,
-    "releases": 154,
-    "tags": 149
+    "releases": 155,
+    "tags": 150
   },
   "areas": [
     {
@@ -701,7 +701,7 @@
     {
       "path": "frontend/src/lib/components/ReminderPopup.svelte",
       "kind": "component",
-      "lines": 521,
+      "lines": 529,
       "doc": "Due-reminder popup — shows one of `app.dueReminders` at a time, with a pager when more than one is waiting. Mounted by `+layout.svelte` next to ChangelogModal so it overlays every route. Each button calls `app.reminderAction`, which re-syncs the list and drops the id from the queue; the queue closes up and the card at the same position takes over, otherwise the popup closes. It used to show `dueRe"
     },
     {
@@ -1383,6 +1383,18 @@
     ]
   },
   "history": [
+    {
+      "version": "0.2.164",
+      "date": "2026-12-10",
+      "sections": {
+        "Fixed": [
+          {
+            "title": "\"Show more\" in the reminder popup closed again by itself",
+            "detail": "— after a few seconds, at most twenty. The popup checks every 20 seconds whether its reminders changed elsewhere, and each check counted as a new reminder, which always starts collapsed. The full text now stays open until you snooze the reminder, press Done, or move to another one."
+          }
+        ]
+      }
+    },
     {
       "version": "0.2.163",
       "date": "2026-12-08",
@@ -4492,6 +4504,10 @@
     }
   ],
   "tags": [
+    {
+      "tag": "v0.2.164",
+      "date": "2026-12-10"
+    },
     {
       "tag": "v0.2.163",
       "date": "2026-12-08"
