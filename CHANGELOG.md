@@ -5,6 +5,26 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.165] — 2026-12-13
+
+### Changed
+
+- **API keys have their own page.** Keys for scripts and Shortcuts
+  (adding reminders, announcing model-server maintenance) used to be made
+  in the second box of the Invite page, behind a button marked
+  "+ Invite". Manage family now has an **API keys** button and a small
+  API keys box, both leading to a page where you create, rename and
+  revoke keys. The Invite page is for devices only.
+
+### Fixed
+
+- **API keys looked like family devices in Manage family.** Each key had
+  a Pause button that did not stop the key (only Revoke does), and Show
+  code showed the key itself again, as a link and a QR code — although a
+  key is meant to be shown once, when it is created. Keys are no longer
+  listed among the devices, and the host no longer sends the key in that
+  list.
+
 ## [0.2.164] — 2026-12-10
 
 ### Fixed
