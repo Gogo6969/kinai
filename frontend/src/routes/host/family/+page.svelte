@@ -2,10 +2,16 @@
   import { api, events, type PeerSummary } from '$lib/api';
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
-  import { UserMinus, RefreshCw, CirclePause, CirclePlay, Copy, QrCode } from '@lucide/svelte';
+  import { UserMinus, RefreshCw, CirclePause, CirclePlay, Copy, QrCode, KeyRound } from '@lucide/svelte';
   import QRCode from 'qrcode';
 
   let peers = $state<PeerSummary[]>([]);
+  // API keys come back in the same list (they share the invites table),
+  // but a key is not somebody's device: Pause does nothing to it (only
+  // Revoke stops one) and its "code" is the key itself. They get their
+  // own box below and their own page, not a row among the family.
+  const devices = $derived(peers.filter((p) => p.scope !== 'automation'));
+  const keys = $derived(peers.filter((p) => p.scope === 'automation'));
   let busy = $state<string | null>(null);
   let error = $state('');
 
@@ -129,6 +135,7 @@
       </div>
       <div class="flex gap-2">
         <button class="kin-btn" onclick={refresh}><RefreshCw size={14} /> Refresh</button>
+        <button class="kin-btn" onclick={() => goto('/host/keys')}><KeyRound size={14} /> API keys</button>
         <button class="kin-btn-primary" onclick={() => goto('/host/invite')}>+ Invite</button>
       </div>
     </header>
@@ -148,13 +155,13 @@
       <div class="kin-card text-sm text-red-300/90">{error}</div>
     {/if}
 
-    {#if peers.length === 0}
+    {#if devices.length === 0}
       <div class="kin-card text-center text-white/50">
         No one can reach this household yet. Generate an invite and share it.
       </div>
     {:else}
       <div class="space-y-2">
-        {#each peers as p (p.invite_id)}
+        {#each devices as p (p.invite_id)}
           {@const off = p.state !== 'connected'}
           <div class="kin-card flex flex-wrap items-center justify-between gap-3">
             <div class="min-w-[12rem]">
@@ -184,9 +191,6 @@
                 {/if}
                 {#if expiryLabel(p.expires_at)}
                   <span class="text-white/35">· {expiryLabel(p.expires_at)}</span>
-                {/if}
-                {#if p.scope === 'automation'}
-                  <span class="text-white/35">· API key</span>
                 {/if}
               </div>
             </div>
@@ -280,5 +284,24 @@
         {/each}
       </div>
     {/if}
+
+    <div class="kin-card flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-[12rem] flex-1">
+        <div class="font-semibold flex items-center gap-2">
+          <KeyRound size={15} class="text-white/50" /> API keys
+          <span class="text-xs font-normal text-white/40">· {keys.length} active</span>
+        </div>
+        <div class="text-xs text-white/50 mt-0.5">
+          {#if keys.length > 0}
+            {keys.map((k) => k.label).join(', ')} — for scripts and Shortcuts, not a family device.
+          {:else}
+            For a script or a Shortcut that adds reminders or announces maintenance. None yet.
+          {/if}
+        </div>
+      </div>
+      <button class="kin-btn" onclick={() => goto('/host/keys')}>
+        {keys.length > 0 ? 'Manage API keys' : 'Create an API key'}
+      </button>
+    </div>
   </div>
 </main>

@@ -28,7 +28,7 @@ slot's settings, and never needs KinAI to restart.
 
 ## Getting a key
 
-Open **Manage family → Reminder API key → Create API key** on the host. The
+Open **Manage family → API keys → Create API key** on the host. The
 same kind of key works here. A family chat token is refused (403).
 
 ## Calls

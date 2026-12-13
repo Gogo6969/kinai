@@ -16,7 +16,7 @@ lists them.
 
 ## Getting a key
 
-**Invites page → Reminder API key.** Give it a name, press Create, copy the
+**Manage family → API keys.** Give it a name, press Create, copy the
 token. That token is the credential — there is no code to type, and the
 key's own six-character code is deliberately *not* redeemable over the
 network, because a guessed code resolving to it would grant more than any

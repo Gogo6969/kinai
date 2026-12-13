@@ -71,9 +71,8 @@
     return t !== null && t < Date.now();
   }
 
-  /** A reminder API key, not somebody's device. Same table so one Revoke
-   *  button covers both — which is exactly why it stays in the list;
-   *  the badge is what tells them apart. */
+  /** An API key, not somebody's device. Same table, own page
+   *  (/host/keys) since 0.2.165 — this page filters them out. */
   function isKey(inv: Invite): boolean {
     return inv.scope === 'automation';
   }
@@ -163,82 +162,12 @@
     await refresh();
   }
 
-  // ---- Reminder API key ----
-  // A different kind of credential in the same table: it cannot open a
-  // chat socket, and its short code is never redeemable, so the token
-  // itself is the only way to use it — copied from here by hand.
-  let keyLabel = $state('Automation');
-  let keyBusy = $state(false);
-  let keyError = $state('');
-  let newKey = $state<Invite | null>(null);
-  let copiedKey = $state(false);
-  /** The name an active key already has, after one click on Create: the
-   *  page asks before making a second key with it (the next click with the
-   *  same name goes ahead). Keys are easy to create twice when nothing on
-   *  screen says the first one worked. */
-  let keyDuplicate = $state<string | null>(null);
-  let keyPanel = $state<HTMLElement | null>(null);
-
-  function activeKeyNamed(name: string): Invite | undefined {
-    const want = name.toLowerCase();
-    return invites.find(
-      (inv) => isKey(inv) && !inv.revoked && !isExpired(inv) && inv.label.trim().toLowerCase() === want,
-    );
-  }
-
-  async function createKey() {
-    if (keyBusy) return;
-    const label = keyLabel.trim();
-    if (!label) {
-      keyError = 'Give the key a name so you can tell them apart later.';
-      return;
-    }
-    if (keyDuplicate !== label && activeKeyNamed(label)) {
-      keyDuplicate = label;
-      keyError = '';
-      return;
-    }
-    keyBusy = true;
-    keyError = '';
-    try {
-      // 0 = never expires, matching the invite form's sentinel.
-      newKey = await api.createApiKey({ label, ttl_days: 0 });
-      keyDuplicate = null;
-      copiedKey = false;
-    } catch (e) {
-      keyError = `Could not create the key: ${e}`;
-      return;
-    } finally {
-      keyBusy = false;
-    }
-    // The key exists from here on. A failed list refresh must not be
-    // reported as a failed creation, or the host makes another one.
-    try {
-      await refresh();
-    } catch (e) {
-      console.warn('refresh after creating a key', e);
-    }
-    await tick();
-    keyPanel?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
-
-  /** Close the one-time view. The key keeps working; only its text is gone. */
-  function doneWithKey() {
-    newKey = null;
-    copiedKey = false;
-  }
-
-  function copyKey() {
-    if (!newKey) return;
-    navigator.clipboard.writeText(newKey.jwt);
-    copiedKey = true;
-    setTimeout(() => (copiedKey = false), 1500);
-  }
-
   onMount(refresh);
 
   async function refresh() {
-    invites = await api.listInvites();
+    // API keys live in the same table but have their own page since
+    // 0.2.165 (Manage family → API keys); this page is for devices.
+    invites = (await api.listInvites()).filter((inv) => !isKey(inv));
     await renderQrs();
   }
 
@@ -449,81 +378,11 @@
       {/if}
     </div>
 
-    <div class="kin-card space-y-4">
-      <div>
-        <h2 class="font-semibold">Reminder API key</h2>
-        <p class="text-sm text-white/50 mt-1">
-          For a script, a cron job or a Shortcut that should add reminders to
-          <em>your</em> calendar without going through a conversation. It cannot
-          open a chat, read anyone's messages, or write to another family
-          member's calendar. The same kind of key also lets a script announce
-          that a model server is being serviced, so KinAI answers from the
-          backup model meanwhile. Revoke it from the list below like any invite.
-        </p>
-      </div>
-      {#if newKey}
-        <div
-          bind:this={keyPanel}
-          class="rounded-lg border border-emerald-400/40 bg-emerald-400/10 p-4 space-y-3"
-          role="status"
-        >
-          <div class="flex items-center gap-2 font-semibold text-emerald-200">
-            <Check size={16} /> API key “{newKey.label}” created
-          </div>
-          <p class="text-sm text-white/70">
-            This is the only time KinAI shows it. Copy it now and keep it somewhere
-            private — it is the key itself, not a code someone types. If you lose it,
-            create a new one and revoke this one.
-          </p>
-          <div class="flex gap-2">
-            <input class="kin-field font-mono text-xs flex-1" readonly value={newKey.jwt} aria-label="The new API key" />
-            <button class="kin-btn" onclick={copyKey}>
-              {#if copiedKey}<Check size={14} /> Copied{:else}<Copy size={14} /> Copy{/if}
-            </button>
-          </div>
-          <details class="text-xs text-white/50">
-            <summary class="cursor-pointer hover:text-white/70">How to use it</summary>
-            <pre class="mt-2 whitespace-pre-wrap break-all bg-black/30 rounded p-2">curl -X POST {newKey.host_url.replace('ws://', 'http://').replace('/kin', '')}/v1/reminders \
-  -H "Authorization: Bearer YOUR_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{'{'}"text":"Bins out","in_minutes":540{'}'}'</pre>
-          </details>
-          <div class="flex justify-end">
-            <button class="kin-btn-primary" onclick={doneWithKey}>Done</button>
-          </div>
-        </div>
-      {:else}
-        <div class="flex flex-wrap items-end gap-3">
-          <label class="text-sm">
-            <div class="text-white/60 mb-1">What is it for?</div>
-            <input class="kin-field mt-1" bind:value={keyLabel} maxlength={MAX_LABEL} placeholder="Automation" />
-          </label>
-          <button
-            class="kin-btn-primary disabled:opacity-60"
-            onclick={createKey}
-            disabled={keyBusy}
-          >
-            {keyBusy ? 'Creating…' : keyDuplicate === keyLabel.trim() ? 'Create another anyway' : 'Create API key'}
-          </button>
-        </div>
-
-        {#if keyDuplicate !== null && keyDuplicate === keyLabel.trim()}
-          <div class="rounded-lg border border-amber-300/30 bg-amber-300/10 text-amber-100 px-3 py-2 text-sm flex flex-wrap items-center gap-3">
-            <span class="flex-1 min-w-0">
-              You already have an active API key called “{keyDuplicate}” (in the list below).
-              Use that one, or create a second one anyway.
-            </span>
-            <button class="kin-btn" onclick={() => (keyDuplicate = null)}>Cancel</button>
-          </div>
-        {/if}
-
-        {#if keyError}
-          <div class="rounded-lg border border-red-400/30 bg-red-400/10 text-red-200 px-3 py-2 text-sm">
-            {keyError}
-          </div>
-        {/if}
-      {/if}
-    </div>
+    <p class="text-sm text-white/50 px-1">
+      Need a key for a script or a Shortcut instead of a device? That is on
+      <button class="underline hover:text-white/70" onclick={() => goto('/host/keys')}>API keys</button>
+      (Manage family → API keys).
+    </p>
 
     <div class="space-y-4">
       {#if invites.length > 0}
@@ -540,14 +399,12 @@
 
       {#each shown as inv (inv.id)}
         <div
-          class="kin-card grid {isKey(inv) ? 'grid-cols-1' : 'grid-cols-[180px_1fr]'} gap-5
+          class="kin-card grid grid-cols-[180px_1fr] gap-5
                  {inv.revoked || isExpired(inv) ? 'opacity-40' : ''}"
         >
-          {#if !isKey(inv)}
-            <div class="bg-black/40 rounded-lg p-3 grid place-items-center">
-              {@html qrSvgs[inv.id] ?? ''}
-            </div>
-          {/if}
+          <div class="bg-black/40 rounded-lg p-3 grid place-items-center">
+            {@html qrSvgs[inv.id] ?? ''}
+          </div>
           <div class="space-y-3 text-sm min-w-0">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -615,7 +472,6 @@
                   {/if}
                   {#if inv.revoked}<span class="text-red-400">· revoked</span>
                   {:else if isExpired(inv)}<span class="text-amber-300/80">· expired</span>{/if}
-                  {#if isKey(inv)}<span class="text-white/40">· API key</span>{/if}
                 </div>
               </div>
               {#if !inv.revoked}
@@ -624,31 +480,24 @@
                 </button>
               {/if}
             </div>
-            {#if isKey(inv)}
-              <p class="text-xs text-white/50">
-                The key itself was shown once, when it was created, and is not shown
-                again. Lost it? Create a new one above and revoke this one.
-              </p>
-            {:else}
-              <div>
-                <div class="text-[10px] uppercase text-white/40 tracking-wider mb-1">6-char code</div>
-                <div class="flex items-center gap-2">
-                  <span class="font-mono text-base tracking-widest bg-black/40 px-2 py-1 rounded">{inv.short_code}</span>
-                  <button class="kin-btn-ghost !px-2" onclick={() => copy(inv.short_code)} aria-label="Copy code">
-                    <Copy size={14} />
-                  </button>
-                </div>
+            <div>
+              <div class="text-[10px] uppercase text-white/40 tracking-wider mb-1">6-char code</div>
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-base tracking-widest bg-black/40 px-2 py-1 rounded">{inv.short_code}</span>
+                <button class="kin-btn-ghost !px-2" onclick={() => copy(inv.short_code)} aria-label="Copy code">
+                  <Copy size={14} />
+                </button>
               </div>
-              <div>
-                <div class="text-[10px] uppercase text-white/40 tracking-wider mb-1">Join link</div>
-                <div class="flex items-center gap-2">
-                  <span class="font-mono text-xs text-white/70 truncate min-w-0">{inv.join_url}</span>
-                  <button class="kin-btn-ghost !px-2" onclick={() => copy(inv.join_url)} aria-label="Copy link">
-                    <Copy size={14} />
-                  </button>
-                </div>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase text-white/40 tracking-wider mb-1">Join link</div>
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-xs text-white/70 truncate min-w-0">{inv.join_url}</span>
+                <button class="kin-btn-ghost !px-2" onclick={() => copy(inv.join_url)} aria-label="Copy link">
+                  <Copy size={14} />
+                </button>
               </div>
-            {/if}
+            </div>
           </div>
         </div>
       {/each}

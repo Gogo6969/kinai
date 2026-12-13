@@ -98,4 +98,4 @@ your name is all there is to show.
 - **Encryption:** every connection presents an RS256-signed JWT; the keys live in `~/.kinai/keys/` with `0600` permissions. The transport is plain `ws://` on the local network for performance — put KinAI behind Tailscale or wireguard if you want WAN access.
 - **Updates:** KinAI checks GitHub Releases every 6 hours and shows a notification when a new version is out. Click to install.
 - **Storage:** everything lives in `~/.kinai/`. Backing that folder up = backing up KinAI.
-- **Reminders from a script:** a cron job, a Shortcut or anything else can add reminders to your own calendar without going through a conversation. Create a key on the Invites page — see [the reminder API](reminders-api.md). It cannot open a chat, read anyone's messages, or write to another member's calendar.
+- **Reminders from a script:** a cron job, a Shortcut or anything else can add reminders to your own calendar without going through a conversation. Create a key under Manage family → API keys — see [the reminder API](reminders-api.md). It cannot open a chat, read anyone's messages, or write to another member's calendar.

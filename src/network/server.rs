@@ -1560,6 +1560,20 @@ pub async fn stop(state: SharedState) -> Result<()> {
 /// source of truth is the invites table; a live socket is decoration on
 /// top of it.
 ///
+/// The join link a row of the family list may show, or nothing.
+///
+/// A join link carries the row's token. For a device that is the point —
+/// it lets the host re-pair it. For an API key the token IS the key, which
+/// KinAI shows once, at creation; until 0.2.165 the family list's "Show
+/// code" handed it out again, link and QR, on the page that gets
+/// screenshotted to show who is connected.
+fn peer_join_url(scope: &str, host_url: &str, invite_id: &str, jwt: &str) -> String {
+    if scope == crate::auth::AUTOMATION_SCOPE {
+        return String::new();
+    }
+    crate::network::invite::join_url(host_url, invite_id, jwt)
+}
+
 /// Revoked invites are excluded: they cannot get in, so they are not
 /// people who can reach the household. They remain on the Invites page.
 pub async fn list_peers(state: &SharedState) -> Vec<PeerSummary> {
@@ -1610,7 +1624,7 @@ pub async fn list_peers(state: &SharedState) -> Vec<PeerSummary> {
             // The same three strings the Invites page builds its QR from.
             let jwt: String = r.try_get("jwt").unwrap_or_default();
             let host_url: String = r.try_get("host_url").unwrap_or_default();
-            let join_url = crate::network::invite::join_url(&host_url, &invite_id, &jwt);
+            let join_url = peer_join_url(&scope, &host_url, &invite_id, &jwt);
 
             let connected = live.get(&invite_id);
             let state_str = if connected.is_some() {
@@ -1753,3 +1767,19 @@ pub async fn return_unauthorized() -> impl IntoResponse {
 
 // Shared with every other chat surface — crate::context::builder.
 use crate::context::builder::compute_max_tokens;
+
+#[cfg(test)]
+mod peer_list_tests {
+    use super::peer_join_url;
+
+    #[test]
+    fn the_family_list_never_hands_out_an_api_key_again() {
+        // Invented values only.
+        let key = peer_join_url("automation", "ws://192.0.2.10:4847/kin", "qqq001", "eyJ.NOT-A-REAL-KEY.eyJ");
+        assert_eq!(key, "", "an API key's token is the key itself; it is shown once, at creation");
+
+        let device = peer_join_url("family", "ws://192.0.2.10:4847/kin", "k7m001", "eyJ.NOT-A-REAL-INVITE.eyJ");
+        assert!(device.starts_with("kinai://join?"), "{device}");
+        assert!(device.contains("k7m001"), "a device can still be re-paired from its row: {device}");
+    }
+}

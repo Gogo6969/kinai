@@ -12,7 +12,7 @@
 //! `config.toml`, never changes a slot's settings and never needs KinAI to
 //! restart; the window ends at its own deadline even if nobody calls "end".
 //!
-//! WHO MAY CALL IT. A KinAI API key (Manage family → Reminder API key; the
+//! WHO MAY CALL IT. A KinAI API key (Manage family → API keys; the
 //! same kind of key the reminder API takes). A family chat token is refused:
 //! one family member must not be able to put the house on the backup model.
 //!
@@ -163,7 +163,7 @@ pub(crate) fn require_api_key(claims: &crate::auth::Claims) -> Result<(), Refusa
             StatusCode::FORBIDDEN,
             "not_an_api_key",
             "this is a chat token; the maintenance call needs an API key \
-             (Manage family → Reminder API key → Create API key)",
+             (Manage family → API keys → Create API key)",
         ));
     }
     Ok(())

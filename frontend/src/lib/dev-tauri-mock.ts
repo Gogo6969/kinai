@@ -659,8 +659,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
       writeMockInvites(rows);
       return row;
     },
-    list_peers: () =>
-      (globalThis as any).__mockPeers ?? [
+    // Like the host, API keys come back in this list too (same table),
+    // with no join link: a key's token is the key itself (0.2.165).
+    list_peers: () => [
+      ...((globalThis as any).__mockPeers ?? [
         {
           invite_id: 'aaa111',
           display_name: 'Kitchen iPad',
@@ -695,7 +697,21 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
           first_seen: null,
           last_seen: null,
         },
-      ],
+      ]),
+      ...readMockInvites()
+        .filter((r: any) => r.scope === 'automation' && !r.revoked)
+        .map((r: any) => ({
+          invite_id: r.short_code,
+          display_name: r.label,
+          label: r.label,
+          state: 'offline',
+          first_seen: null,
+          last_seen: null,
+          expires_at: r.expires_at,
+          join_url: '',
+          scope: 'automation',
+        })),
+    ],
     pause_peer: () => null,
     resume_peer: () => null,
     disconnect_peer: () => null,
