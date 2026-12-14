@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "kinai"
-version = "0.2.166"
+version = "0.2.167"
 dependencies = [
  "anyhow",
  "axum",

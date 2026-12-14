@@ -5,6 +5,23 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.167] — 2026-12-14
+
+### Fixed
+
+- **A reminder sent by a script could end in the middle of a word.** The
+  reminders API refused text over 600 characters, so scripts cut their
+  own text at 600 wherever that fell. The API now takes up to 2,000
+  characters, and longer text is no longer refused: KinAI keeps it up to
+  the last whole sentence — or, failing that, the last whole word — that
+  fits, and ends it with "…". Reminders made in a chat keep their
+  600-character limit.
+- **An opened reminder pop-up could look cut off.** After "Show more", a
+  long text scrolls inside the pop-up, and a line half-hidden at the
+  edge looked like the reminder itself was cut. The text now starts at
+  the top and the edge fades where more text is hidden, so it reads as
+  "scroll for more".
+
 ## [0.2.166] — 2026-12-14
 
 ### Fixed
