@@ -5,6 +5,24 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.166] — 2026-12-14
+
+### Fixed
+
+- **A Telegram voice question could be overtaken by a message typed
+  after it.** Turning a voice message into text can take a while, and
+  until it was done the voice message did not have its place in line. A
+  "continue" typed meanwhile was answered first — without the question,
+  which was not in the conversation yet — and the real answer only came
+  after that extra reply. Messages are now answered in the order they
+  were sent, so whatever you type while a voice message is being worked
+  on waits for it and sees the question and its answer.
+- **Telegram showed "typing…" for only five seconds after a voice
+  message**, however long the transcription took, so a slow one looked
+  like no reaction at all. It now shows for as long as KinAI is working
+  on the recording. The host log also records how long the download and
+  the transcription took, to pin down a slow one next time.
+
 ## [0.2.165] — 2026-12-13
 
 ### Changed
