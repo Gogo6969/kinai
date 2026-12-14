@@ -21,12 +21,19 @@ pub const STATUS_FIRED: &str = "fired";
 pub const STATUS_DONE: &str = "done";
 pub const STATUS_CANCELLED: &str = "cancelled";
 
-/// Longest reminder text accepted, in characters. Roughly a hundred
-/// words: enough for "read X, pull out the three points on Y, then send
-/// Z a summary" with a link on the end. The popup collapses anything
-/// past a few lines behind a "Show more", so a long one costs the reader
-/// nothing until they want it.
+/// Longest reminder text KinAI writes from a chat, in characters. Roughly
+/// a hundred words: enough for "read X, pull out the three points on Y,
+/// then send Z a summary" with a link on the end. The popup collapses
+/// anything past a few lines behind a "Show more", so a long one costs the
+/// reader nothing until they want it.
 pub const MAX_TEXT_CHARS: usize = 600;
+/// Longest reminder text the store accepts at all — the limit for
+/// reminders a script sends through the HTTP API (`reminders::spec::
+/// MAX_API_TEXT_CHARS`). A script's digest of news or comments is longer
+/// than a person's note: at 600, scripts chopped their own text to fit and
+/// the reminder ended in the middle of a word (2026-12-14). Still far
+/// below Telegram's 4,096 per message.
+pub const MAX_STORED_TEXT_CHARS: usize = 2000;
 /// Shortest id prefix `find_by_prefix` accepts.
 pub const MIN_PREFIX: usize = 6;
 
@@ -104,8 +111,10 @@ pub async fn create(
     if text.is_empty() {
         bail!("reminder text is empty");
     }
-    if text.chars().count() > MAX_TEXT_CHARS {
-        bail!("reminder text is too long (max {MAX_TEXT_CHARS} characters)");
+    // The store's own ceiling. The tighter limit for reminders written from
+    // a chat lives in `reminders::spec::check_text`, which runs first.
+    if text.chars().count() > MAX_STORED_TEXT_CHARS {
+        bail!("reminder text is too long (max {MAX_STORED_TEXT_CHARS} characters)");
     }
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
@@ -993,8 +1002,12 @@ mod tests {
         assert!(r.due_at.ends_with("+00:00"), "stored as UTC: {}", r.due_at);
         // Validation.
         assert!(create(&pool, "ALICE", None, "   ", due, "Europe/Berlin", None, "", "", "").await.is_err());
-        let long = "x".repeat(MAX_TEXT_CHARS + 1);
+        let long = "x".repeat(MAX_STORED_TEXT_CHARS + 1);
         assert!(create(&pool, "ALICE", None, &long, due, "Europe/Berlin", None, "", "", "").await.is_err());
+        // A script's longer text fits; the chat's 600 is checked earlier,
+        // in reminders::spec, not here.
+        let script = "y".repeat(MAX_STORED_TEXT_CHARS);
+        assert!(create(&pool, "ALICE", None, &script, due, "Europe/Berlin", None, "", "", "").await.is_ok());
     }
 
     #[tokio::test]

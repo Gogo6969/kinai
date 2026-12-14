@@ -57,7 +57,7 @@ curl -X POST http://HOST:4847/v1/reminders \
 
 | field | required | notes |
 |---|---|---|
-| `text` | yes | up to 600 characters |
+| `text` | yes | up to 2,000 characters; longer text is kept up to the last whole sentence or word that fits and ends in "…" (not refused) |
 | `in_minutes` | one of | minutes from now, 1 to 366 days |
 | `due_local` | one of | `YYYY-MM-DDTHH:MM` in your own timezone |
 | `repeat` | no | `daily`, `weekdays`, `weekly`, `monthly` |
@@ -104,7 +104,6 @@ the sentence is for a human reading a log.
 
 | code | meaning |
 |---|---|
-| `text_too_long` | over 600 characters |
 | `empty` | nothing but whitespace |
 | `too_soon` | less than a minute away |
 | `too_far` | more than a year out |

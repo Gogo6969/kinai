@@ -21,7 +21,9 @@
 //! Validation is `reminders::spec`, the same code the chat tool uses, so
 //! this route cannot be the careless way in. A refusal comes back as 422
 //! with a stable `code` — a caller that is a program should not have to
-//! parse an apology.
+//! parse an apology. One difference from the chat: the text may be up to
+//! `spec::MAX_API_TEXT_CHARS` long, and longer text is shortened cleanly
+//! (`spec::fit_text`) rather than refused.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -182,8 +184,22 @@ pub async fn create(
         }
     };
 
-    let planned = spec::plan(&body.text, when, repeat, tz, &tz_name, chrono::Utc::now())
-        .map_err(|r| err(StatusCode::UNPROCESSABLE_ENTITY, r.code(), r.prose()))?;
+    // A script's text gets the longer limit, and text past it is shortened
+    // at a sentence or word with "…" instead of refused. Refusing taught
+    // every caller to chop its own text at the limit, mid-word, and the
+    // reminder popped up ending in half a word (2026-12-14).
+    let sent_chars = body.text.trim().chars().count();
+    let (text, shortened) = spec::fit_text(&body.text, spec::MAX_API_TEXT_CHARS);
+    let planned = spec::plan_within(
+        &text,
+        spec::MAX_API_TEXT_CHARS,
+        when,
+        repeat,
+        tz,
+        &tz_name,
+        chrono::Utc::now(),
+    )
+    .map_err(|r| err(StatusCode::UNPROCESSABLE_ENTITY, r.code(), r.prose()))?;
 
     // A runaway guard, and the reason it lives on THIS route rather than
     // in the store: a person adding reminders by hand cannot realistically
@@ -227,6 +243,15 @@ pub async fn create(
 
     // id and peer only — the text is the member's own words.
     tracing::info!(id = %saved.id, peer = %peer, "reminder api: created");
+    if shortened {
+        // Lengths only, never the text.
+        tracing::info!(
+            id = %saved.id,
+            sent_chars,
+            kept_chars = saved.text.chars().count(),
+            "reminder api: text was longer than the limit, shortened"
+        );
+    }
     Ok((StatusCode::CREATED, Json(saved)))
 }
 

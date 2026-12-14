@@ -163,6 +163,36 @@
     expanded = false;
   });
 
+  /** Expanded, the text scrolls inside the popup. A soft fade on an edge
+   *  shows there is more above or below: a line sliced in half by the edge
+   *  of the box read as a reminder that had been cut off (2026-12-14). */
+  let scrollEl = $state<HTMLDivElement | null>(null);
+  let moreAbove = $state(false);
+  let moreBelow = $state(false);
+  function measureScroll() {
+    const el = scrollEl;
+    if (!el || !expanded) {
+      moreAbove = false;
+      moreBelow = false;
+      return;
+    }
+    moreAbove = el.scrollTop > 1;
+    moreBelow = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+  }
+  // Expanding starts at the top. Keyed on the text as a string (not the
+  // row, which is a new object every 20 seconds) so a re-read never jumps
+  // the reader back up; a resize of the box re-measures the fades.
+  $effect(() => {
+    void heroText;
+    const el = scrollEl;
+    if (!el) return;
+    if (expanded) el.scrollTop = 0;
+    measureScroll();
+    const ro = new ResizeObserver(measureScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   async function act(action: 'ack' | 'snooze' | 'stop', minutes?: number) {
     const r = current;
     if (!r || busy) return;
@@ -287,7 +317,18 @@
         {total > 1 ? `Reminder ${pos + 1} of ${total}. ` : ''}{heroText}
       </p>
 
-      <div class="px-5 pt-3.5 {expanded ? 'max-h-[45vh] overflow-y-auto' : ''}">
+      <div
+        bind:this={scrollEl}
+        onscroll={measureScroll}
+        class="px-5 pt-3.5 {expanded ? 'max-h-[45vh] overflow-y-auto' : ''}
+               {moreAbove && moreBelow
+          ? 'kin-fade-both'
+          : moreAbove
+            ? 'kin-fade-top'
+            : moreBelow
+              ? 'kin-fade-bottom'
+              : ''}"
+      >
         <p
           bind:this={proseEl}
           id="reminder-title"
@@ -524,5 +565,33 @@
     -webkit-line-clamp: 4;
     line-clamp: 4;
     overflow: hidden;
+  }
+
+  /* The expanded text scrolls: fade the edge where more is hidden, so a
+     line cut by the edge reads as "scroll for more", not as a cut-off
+     reminder. Prefixed too — macOS and Linux render with WebKit. */
+  .kin-fade-top {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 2.25rem);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 2.25rem);
+  }
+  .kin-fade-bottom {
+    -webkit-mask-image: linear-gradient(to top, transparent 0, #000 2.25rem);
+    mask-image: linear-gradient(to top, transparent 0, #000 2.25rem);
+  }
+  .kin-fade-both {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 2.25rem,
+      #000 calc(100% - 2.25rem),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 2.25rem,
+      #000 calc(100% - 2.25rem),
+      transparent 100%
+    );
   }
 </style>

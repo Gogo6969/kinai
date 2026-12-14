@@ -176,6 +176,39 @@ async fn a_script_can_write_a_reminder_without_talking_to_a_model() {
         .expect("POST action");
     assert_eq!(nobody.status().as_u16(), 404, "an id that is not an open reminder is a 404");
 
+    // ---- 6c. A script's long text is shortened cleanly, not refused. ----
+    // Before 0.2.167 the API refused anything over 600 characters, so
+    // scripts chopped their own text at 600 and the reminder ended in half
+    // a word. Now up to 2,000 are kept, and past that the text ends after
+    // a whole sentence or word with "…". Invented text, due far enough
+    // away that it never fires.
+    let sentence = "The test build reads long prompts a little faster than the last one did. ";
+    let long_text = sentence.repeat(40); // ~2,900 characters
+    let long = http
+        .post(format!("{base}/v1/reminders"))
+        .bearer_auth(&key.jwt)
+        .json(&serde_json::json!({ "text": long_text, "in_minutes": 95 }))
+        .send()
+        .await
+        .expect("POST");
+    assert_eq!(long.status().as_u16(), 201, "a long text is accepted, not refused");
+    let long_row: serde_json::Value = long.json().await.expect("json body");
+    let kept = long_row["text"].as_str().expect("text").to_string();
+    let kept_chars = kept.chars().count();
+    println!("[long] sent {} chars, kept {kept_chars}", long_text.trim().chars().count());
+    assert!(kept_chars <= 2000, "kept {kept_chars} characters");
+    assert!(kept_chars > 1500, "most of the room is used, kept {kept_chars}");
+    assert!(kept.ends_with(". …"), "ends after a whole sentence: …{}", &kept[kept.len() - 20..]);
+    let long_id = long_row["id"].as_str().expect("an id").to_string();
+    let long_gone = http
+        .post(format!("{base}/v1/reminders/{long_id}/action"))
+        .bearer_auth(&key.jwt)
+        .json(&serde_json::json!({ "action": "delete" }))
+        .send()
+        .await
+        .expect("POST action");
+    assert_eq!(long_gone.status().as_u16(), 200);
+
     // ---- 7. Delete it again, and leave the database as we found it. ----
     let gone = http
         .post(format!("{base}/v1/reminders/{id}/action"))

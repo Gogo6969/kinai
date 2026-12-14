@@ -3,7 +3,8 @@
 //! Until 0.2.124 these guards lived inline in the `set_reminder` arm of
 //! `tools::registry`, which meant the chat path was the *only* validated
 //! way into the table. `db::reminders::create` checks two things — text
-//! non-empty and text within `MAX_TEXT_CHARS` — so anything calling it
+//! non-empty and text within the store's ceiling (`MAX_STORED_TEXT_CHARS`,
+//! a script's limit; the chat's tighter one is checked here) — so anything calling it
 //! directly could store a reminder due in the past, or hand chrono an
 //! offset big enough to panic. `tests/reminders_live.rs` writes a row due
 //! five seconds ago through exactly that gap, and it succeeds.
@@ -24,9 +25,76 @@
 
 use chrono::{DateTime, Duration, Utc};
 
-/// Longest reminder a member can store. Owned by the store, mirrored here
-/// so a caller can check the limit without reaching into `db`.
+/// Longest reminder KinAI writes from a chat. Owned by the store, mirrored
+/// here so a caller can check the limit without reaching into `db`.
 pub const MAX_TEXT_CHARS: usize = crate::db::reminders::MAX_TEXT_CHARS;
+/// Longest reminder a script sends through the HTTP API. Longer text is
+/// not refused but shortened by [`fit_text`]: refusing taught every script
+/// to chop its own text at the limit, mid-word (2026-12-14).
+pub const MAX_API_TEXT_CHARS: usize = crate::db::reminders::MAX_STORED_TEXT_CHARS;
+
+/// Trim `text` and, if it is longer than `max` characters, shorten it so it
+/// ends cleanly: after the last whole sentence that leaves most of the room
+/// used, otherwise after the last whole word, followed by "…". Returns the
+/// text and whether it was shortened. Never longer than `max` characters,
+/// never cuts inside a character.
+pub fn fit_text(text: &str, max: usize) -> (String, bool) {
+    let text = text.trim();
+    if text.chars().count() <= max || max == 0 {
+        return (text.to_string(), false);
+    }
+    // Room for the text itself; the end is " …" (two characters) after a
+    // whole sentence, "…" after a word.
+    let room = max.saturating_sub(2);
+    let head: String = text.chars().take(room).collect();
+    // `head` is a prefix of `text`, so a byte index means the same in both;
+    // "what comes next" is read from `text`, which goes on past `head`.
+    let next_after = |i: usize| text[i..].chars().next();
+    // A boundary is only worth it if it keeps most of what fits — a
+    // sentence ending in the first few words would throw away the rest.
+    let floor = room * 6 / 10;
+    let byte_floor = head.char_indices().nth(floor).map(|(i, _)| i).unwrap_or(head.len());
+    let sentence_end = head
+        .char_indices()
+        .filter(|&(i, c)| {
+            i >= byte_floor
+                && (c == '\n'
+                    // A full stop counts only when a space or the end of the
+                    // text follows, so "1.3.10" or "e.g.x" is no sentence end.
+                    || (matches!(c, '.' | '!' | '?')
+                        && next_after(i + c.len_utf8()).map_or(true, char::is_whitespace)))
+        })
+        .map(|(i, c)| i + c.len_utf8())
+        .last();
+    let cut = match sentence_end {
+        Some(end) => return (format!("{} …", head[..end].trim_end()), true),
+        None => {
+            // The next character decides whether `head` already ends on a
+            // word boundary.
+            let ends_on_word = next_after(head.len()).map_or(true, char::is_whitespace);
+            let word_end = if ends_on_word {
+                Some(head.len())
+            } else {
+                head.char_indices()
+                    .filter(|&(i, c)| c.is_whitespace() && i >= byte_floor)
+                    .map(|(i, _)| i)
+                    .last()
+            };
+            let kept = match word_end {
+                Some(end) => &head[..end],
+                // One enormous "word" (a long link, say): cut it.
+                None => head.as_str(),
+            };
+            // A trailing comma, dash or separator reads as broken before "…".
+            kept.trim_end()
+                .trim_end_matches(|c: char| matches!(c, ',' | ';' | ':' | '-' | '|' | '(' | '–' | '—'))
+                .trim_end()
+                .to_string()
+        }
+    };
+    (format!("{cut}…"), true)
+}
+
 /// The furthest ahead `in_minutes` may reach, in minutes.
 ///
 /// This is not only a product rule. `now + Duration::minutes(m)` PANICS on
@@ -312,13 +380,19 @@ pub struct Planned {
 /// a long note and forgets the time should be told about the length, not
 /// sent round again for a time that is about to be refused anyway.
 pub fn check_text(text: &str) -> Result<&str, Rejected> {
+    check_text_within(text, MAX_TEXT_CHARS)
+}
+
+/// [`check_text`] with the limit named: the chat's 600, or a script's
+/// [`MAX_API_TEXT_CHARS`].
+pub fn check_text_within(text: &str, max: usize) -> Result<&str, Rejected> {
     let text = text.trim();
     if text.is_empty() {
         return Err(Rejected::Empty);
     }
     let len = text.chars().count();
-    if len > MAX_TEXT_CHARS {
-        return Err(Rejected::TooLong { len, max: MAX_TEXT_CHARS });
+    if len > max {
+        return Err(Rejected::TooLong { len, max });
     }
     Ok(text)
 }
@@ -340,7 +414,21 @@ pub fn plan(
     tz_name: &str,
     now: DateTime<Utc>,
 ) -> Result<Planned, Rejected> {
-    let text = check_text(text)?;
+    plan_within(text, MAX_TEXT_CHARS, when, repeat, tz, tz_name, now)
+}
+
+/// [`plan`] with the text limit named — the HTTP API passes
+/// [`MAX_API_TEXT_CHARS`] after [`fit_text`]; everything else is identical.
+pub fn plan_within(
+    text: &str,
+    max_text: usize,
+    when: When<'_>,
+    repeat: Repeat,
+    tz: Option<chrono_tz::Tz>,
+    tz_name: &str,
+    now: DateTime<Utc>,
+) -> Result<Planned, Rejected> {
+    let text = check_text_within(text, max_text)?;
 
     let due = match when {
         When::InMinutes(m) => {
@@ -853,5 +941,84 @@ mod tests {
     fn pretty_local_falls_back_to_the_raw_string() {
         assert_eq!(pretty_local("2026-09-10T09:00"), "Thu 10 Sep, 09:00");
         assert_eq!(pretty_local("not a time"), "not a time");
+    }
+
+    // ---- fit_text: a script's text is shortened, never cut mid-word ----
+
+    #[test]
+    fn text_that_fits_is_left_alone_apart_from_trimming() {
+        assert_eq!(fit_text("  water the ferns  ", 40), ("water the ferns".to_string(), false));
+        let exact = "a".repeat(MAX_API_TEXT_CHARS);
+        assert_eq!(fit_text(&exact, MAX_API_TEXT_CHARS), (exact.clone(), false));
+    }
+
+    #[test]
+    fn a_long_text_ends_after_the_last_whole_sentence() {
+        let text = "The new build is out. It reads faster on long prompts. \
+                    Cold prompts are still a little behind the old engine on the test machine";
+        let (out, cut) = fit_text(text, 70);
+        assert!(cut);
+        assert_eq!(out, "The new build is out. It reads faster on long prompts. …");
+        assert!(out.chars().count() <= 70);
+    }
+
+    #[test]
+    fn without_a_sentence_end_it_stops_after_a_whole_word() {
+        // The 2026-12-14 shape: comments joined with " | ", no full stop in
+        // reach of the limit. The old callers chopped at the limit and the
+        // reminder ended in half a word.
+        let text = "New comment on #12 by sam (2026-12-08): the fix works on the big machine \
+                    | New comment on #12 by alex (2026-12-10): thanks for testing it on the Galaxy";
+        let (out, cut) = fit_text(text, 120);
+        assert!(cut);
+        assert!(out.ends_with('…'), "{out}");
+        assert!(out.chars().count() <= 120, "{} chars", out.chars().count());
+        let kept = out.trim_end_matches('…');
+        assert!(text.starts_with(kept), "the kept part is the start of the text");
+        // The character after the kept part is no letter or digit: no word
+        // was split (a dangling ":" or "|" before the "…" is dropped).
+        assert!(!text[kept.len()..].starts_with(char::is_alphanumeric), "cut inside a word: {out}");
+        // No dangling separator in front of the ellipsis.
+        assert!(!kept.trim_end().ends_with('|') && !kept.ends_with(' '), "{out}");
+    }
+
+    #[test]
+    fn a_version_number_is_not_a_sentence_end() {
+        // "1.3" must not end the text after "1." — the dot is followed by a
+        // digit in the full text, even when the cut lands right after it.
+        let text = format!("{} engine 1.3.10 is out and reads faster", "word ".repeat(20));
+        let (out, _) = fit_text(&text, 113);
+        assert!(!out.ends_with("1. …"), "{out}");
+        assert!(!out.contains(" 1.…") && !out.contains(" 1.3…"), "{out}");
+    }
+
+    #[test]
+    fn one_enormous_word_is_cut_rather_than_dropped() {
+        let link = format!("https://example.org/{}", "x".repeat(300));
+        let (out, cut) = fit_text(&link, 50);
+        assert!(cut);
+        assert_eq!(out.chars().count(), 49);
+        assert!(out.starts_with("https://example.org/xx") && out.ends_with('…'));
+    }
+
+    #[test]
+    fn shortening_never_splits_a_character() {
+        let text = "Grüße aus Köln — ".repeat(200);
+        for max in [10, 37, 100, 599, 600, 601, MAX_API_TEXT_CHARS] {
+            let (out, cut) = fit_text(&text, max);
+            assert!(cut);
+            assert!(out.chars().count() <= max, "max {max}: {} chars", out.chars().count());
+        }
+    }
+
+    #[test]
+    fn a_script_may_send_more_than_a_chat_reminder_holds() {
+        let script = "b".repeat(MAX_TEXT_CHARS + 400);
+        assert!(check_text(&script).is_err(), "the chat's 600 still holds");
+        assert!(check_text_within(&script, MAX_API_TEXT_CHARS).is_ok());
+        assert_eq!(
+            check_text_within(&"c".repeat(MAX_API_TEXT_CHARS + 1), MAX_API_TEXT_CHARS),
+            Err(Rejected::TooLong { len: MAX_API_TEXT_CHARS + 1, max: MAX_API_TEXT_CHARS })
+        );
     }
 }
