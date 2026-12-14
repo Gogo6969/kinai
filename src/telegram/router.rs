@@ -40,6 +40,38 @@ pub async fn handle_update<R: Runtime>(
         return Ok(()); // non-message updates filtered upstream; defensive guard
     };
     let chat_id = msg.chat.id;
+
+    // One message at a time per chat, IN THE ORDER THEY ARRIVED. Every update
+    // is spawned into its own task (polling.rs) so one slow answer cannot
+    // stall the poll loop — but that also let two messages from the same
+    // chat run concurrently. The second turn then built its context before
+    // the first had replied, saw an unanswered question followed by a new
+    // one, and answered the OLD one: on 2026-09-06 a follow-up sent 31 s
+    // into a slow deep-slot turn came back with the previous question's
+    // answer. Holding this lock means a follow-up's context includes the
+    // reply it was following up on. Other chats are unaffected.
+    //
+    // Taken HERE, before a recording is downloaded and transcribed, not just
+    // before the chat turn. On 2026-12-14 a voice question spent 30+ s being
+    // transcribed; a "continue" typed meanwhile took the lock first, was
+    // answered from the older conversation (the question was not in the
+    // thread yet), and pushed the real answer back by the length of that
+    // whole extra turn. Taking the place at arrival keeps the order the
+    // person sent things in.
+    let turn_lock = chat_turn_lock(chat_id);
+    let waiting_since = std::time::Instant::now();
+    let _turn_guard = turn_lock.lock().await;
+    let waited = waiting_since.elapsed();
+    if waited >= std::time::Duration::from_secs(1) {
+        // Only the length of the wait: the timeline that was missing when
+        // the 2026-12-14 report had to be pieced together from timestamps.
+        tracing::info!(
+            "telegram: update {} waited {:.1}s for this chat's earlier message to finish",
+            update.update_id,
+            waited.as_secs_f64()
+        );
+    }
+
     let text_or_caption = msg
         .text
         .clone()
@@ -89,11 +121,26 @@ pub async fn handle_update<R: Runtime>(
                     api.send_message(chat_id, &reply).await?;
                     return Ok(());
                 }
-                // Show activity immediately — transcription takes a moment.
-                let _ = api.send_chat_action(chat_id, "typing").await;
-                match transcribe_spoken(api, &stt_cfg, kind, media).await {
-                    Ok(t) if !t.trim().is_empty() => {
+                // Show activity for as long as it takes, not just the first
+                // five seconds: one "typing" used to be all the phone showed,
+                // so a transcription that took 30+ s read as silence and the
+                // person typed "continue" (2026-12-14).
+                let typing = TypingWhile::start(api, chat_id);
+                let started = std::time::Instant::now();
+                let heard = transcribe_spoken(api, &stt_cfg, kind, media).await;
+                drop(typing);
+                match heard {
+                    Ok((t, timing)) if !t.trim().is_empty() => {
                         let transcript = t.trim().to_string();
+                        // How long, never what: lengths and seconds only.
+                        tracing::info!(
+                            "telegram: {} transcribed in {:.1}s (download {:.1}s, speech-to-text {:.1}s), {} chars",
+                            kind.label(),
+                            started.elapsed().as_secs_f64(),
+                            timing.download.as_secs_f64(),
+                            timing.speech_to_text.as_secs_f64(),
+                            transcript.chars().count(),
+                        );
                         // Echo what was understood — builds trust in the
                         // transcription and explains an off answer.
                         let _ = api.send_message(chat_id, &format!("🎙 «{transcript}»")).await;
@@ -114,7 +161,10 @@ pub async fn handle_update<R: Runtime>(
                         return Ok(());
                     }
                     Err(e) => {
-                        tracing::warn!("telegram stt failed: {e:?}");
+                        tracing::warn!(
+                            "telegram stt failed after {:.1}s: {e:?}",
+                            started.elapsed().as_secs_f64()
+                        );
                         api.send_message(
                             chat_id,
                             &format!("🎙 I couldn't transcribe that {} — please try again or type it.", kind.label()),
@@ -174,18 +224,8 @@ pub async fn handle_update<R: Runtime>(
         return Ok(());
     }
 
-    // Routed — run the chat turn.
-    // One turn at a time per chat. Every update is spawned into its own
-    // task (polling.rs) so one slow answer cannot stall the poll loop — but
-    // that also let two messages from the same chat run concurrently. The
-    // second turn then built its context before the first had replied, saw
-    // an unanswered question followed by a new one, and answered the OLD
-    // one: on 2026-09-06 a follow-up sent 31 s into a slow deep-slot turn
-    // came back with the previous question's answer. Holding this lock for
-    // the duration of the turn means the follow-up's context includes the
-    // reply it was following up on. Other chats are unaffected.
-    let turn_lock = chat_turn_lock(chat_id);
-    let _turn_guard = turn_lock.lock().await;
+    // Routed — run the chat turn (still holding this chat's turn lock, taken
+    // at the top of this function).
     if let Err(e) = run_turn_for_peer(api, state, app, chat_id, &peer_id, &text_or_caption, msg)
         .await
     {
@@ -1663,27 +1703,92 @@ pub(crate) fn spoken_limit_reply(kind: Spoken, media: &serde_json::Value) -> Opt
     None
 }
 
+/// Where a recording's wait went: fetching it from Telegram vs. turning it
+/// into text on the host. Logged, so a slow one can be pinned on a step.
+struct SpokenTiming {
+    download: std::time::Duration,
+    speech_to_text: std::time::Duration,
+}
+
 /// Download a Telegram recording and transcribe it with the local Whisper
 /// model. Mirrors the photo download flow: getFile → download by
 /// file_path. The file keeps Telegram's extension because the audio decoder
-/// reads the format from it.
+/// reads the format from it. Also says how long each of the two steps took.
 async fn transcribe_spoken(
     api: &BotApi,
     stt_cfg: &crate::config::SttConfig,
     kind: Spoken,
     media: &serde_json::Value,
-) -> Result<String> {
+) -> Result<(String, SpokenTiming)> {
     let file_id = media
         .get("file_id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("{} without file_id", kind.label()))?;
+    let fetching = std::time::Instant::now();
     let file = api.get_file(file_id).await?;
     let file_path = file
         .file_path
         .ok_or_else(|| anyhow::anyhow!("telegram getFile returned no file_path"))?;
     let bytes = api.download_file(&file_path).await?;
+    let download = fetching.elapsed();
     let ext = crate::stt::audio_extension(&file_path, kind.fallback_ext());
-    crate::stt::transcribe_audio(stt_cfg, &bytes, &ext).await
+    let hearing = std::time::Instant::now();
+    let text = crate::stt::transcribe_audio(stt_cfg, &bytes, &ext).await?;
+    Ok((text, SpokenTiming { download, speech_to_text: hearing.elapsed() }))
+}
+
+/// Keeps Telegram's "typing…" showing until dropped. Telegram clears the
+/// indicator about five seconds after each `sendChatAction`, so it is sent
+/// again every four seconds. Used while a recording is fetched and
+/// transcribed — the chat turn that follows has its own keep-alive.
+struct TypingWhile {
+    stop: tokio_util::sync::CancellationToken,
+}
+
+impl TypingWhile {
+    fn start(api: &BotApi, chat_id: i64) -> Self {
+        let stop = tokio_util::sync::CancellationToken::new();
+        let api = api.clone();
+        let stopped = stop.clone();
+        tokio::spawn(async move {
+            typing_until(stopped, std::time::Duration::from_secs(4), || {
+                let api = api.clone();
+                async move {
+                    let _ = api.send_chat_action(chat_id, "typing").await;
+                }
+            })
+            .await;
+        });
+        Self { stop }
+    }
+}
+
+impl Drop for TypingWhile {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+/// Fire `send` now and then every `every` until `stop` is cancelled. Split
+/// out from `TypingWhile` so the timing can be tested without Telegram.
+async fn typing_until<F, Fut>(
+    stop: tokio_util::sync::CancellationToken,
+    every: std::time::Duration,
+    mut send: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    loop {
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            _ = send() => {}
+        }
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            _ = tokio::time::sleep(every) => {}
+        }
+    }
 }
 
 /// If `content` is the `/voice` command, return the remainder (e.g.
@@ -1961,6 +2066,88 @@ mod turn_ordering_tests {
     fn the_same_chat_always_gets_the_same_lock() {
         assert!(Arc::ptr_eq(&chat_turn_lock(7), &chat_turn_lock(7)));
         assert!(!Arc::ptr_eq(&chat_turn_lock(7), &chat_turn_lock(8)));
+    }
+
+    /// 2026-12-14: a voice question was still being transcribed when a
+    /// "continue" arrived. The lock was only taken after transcription, so
+    /// the "continue" went first and was answered without the question.
+    /// The place is now taken on arrival: whatever arrives during the
+    /// transcription waits for the voice note's whole turn.
+    #[tokio::test]
+    async fn a_message_typed_during_a_transcription_waits_for_the_voice_turn() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let chat = 4343;
+        let o1 = order.clone();
+        let voice = tokio::spawn(async move {
+            let lock = chat_turn_lock(chat);
+            let _g = lock.lock().await; // taken on arrival, as handle_update does now
+            tokio::time::sleep(Duration::from_millis(120)).await; // transcribing
+            o1.lock().unwrap().push("voice:turn");
+            tokio::time::sleep(Duration::from_millis(60)).await; // answering
+            o1.lock().unwrap().push("voice:replied");
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await; // "continue" mid-transcription
+        let o2 = order.clone();
+        let typed = tokio::spawn(async move {
+            let lock = chat_turn_lock(chat);
+            let _g = lock.lock().await;
+            o2.lock().unwrap().push("continue:turn");
+        });
+        voice.await.unwrap();
+        typed.await.unwrap();
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["voice:turn", "voice:replied", "continue:turn"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod typing_while_tests {
+    use super::typing_until;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    /// One "typing" lasts about five seconds on the phone; a long
+    /// transcription must keep re-sending it, not fire once and go quiet.
+    #[tokio::test]
+    async fn it_keeps_sending_until_stopped_and_then_stops() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let stop = CancellationToken::new();
+        let s = sent.clone();
+        let task = tokio::spawn(typing_until(stop.clone(), Duration::from_millis(20), move || {
+            let s = s.clone();
+            async move {
+                s.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        tokio::time::sleep(Duration::from_millis(130)).await;
+        stop.cancel();
+        tokio::time::timeout(Duration::from_millis(200), task)
+            .await
+            .expect("stopped promptly")
+            .unwrap();
+        let at_stop = sent.load(Ordering::SeqCst);
+        assert!(at_stop >= 3, "only {at_stop} typing signals in 130 ms at a 20 ms beat");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(sent.load(Ordering::SeqCst), at_stop, "kept typing after it was stopped");
+    }
+
+    /// A hung Telegram call must not keep the loop alive past the stop.
+    #[tokio::test]
+    async fn a_hanging_send_does_not_outlive_the_stop() {
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(typing_until(stop.clone(), Duration::from_millis(20), || async {
+            std::future::pending::<()>().await;
+        }));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        stop.cancel();
+        tokio::time::timeout(Duration::from_millis(200), task)
+            .await
+            .expect("a hanging send held the loop open")
+            .unwrap();
     }
 }
 
