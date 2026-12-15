@@ -1,22 +1,22 @@
 {
-  "generated_at": "2026-12-14T04:56:36+00:00",
-  "version": "0.2.165",
+  "generated_at": "2026-12-15T17:44:26+00:00",
+  "version": "0.2.167",
   "repo": {
     "name": "KinAI",
     "url": "https://github.com/Gogo6969/kinai",
     "first_commit": "2026-05-16",
-    "commits": 484,
-    "head": "0e26878"
+    "commits": 489,
+    "head": "877dc6d"
   },
   "totals": {
     "rust_files": 79,
-    "rust_lines": 43951,
+    "rust_lines": 44343,
     "frontend_files": 44,
-    "frontend_lines": 16888,
-    "unit_tests": 547,
+    "frontend_lines": 16957,
+    "unit_tests": 557,
     "integration_test_files": 22,
-    "releases": 156,
-    "tags": 151
+    "releases": 158,
+    "tags": 153
   },
   "areas": [
     {
@@ -248,7 +248,7 @@
     {
       "path": "src/db/reminders.rs",
       "area": "db",
-      "lines": 1219,
+      "lines": 1232,
       "doc": "Reminders — per-member timed nudges. A family member sets one by asking KinAI (\"remind me tomorrow at 9 to …\"); the host's scheduler delivers it when due to the member's own devices and Telegram; the member acknowledges or snoozes it…",
       "tests": 22
     },
@@ -339,7 +339,7 @@
     {
       "path": "src/network/api.rs",
       "area": "network",
-      "lines": 358,
+      "lines": 383,
       "doc": "The reminder HTTP API — the one way in that is not a chat turn.",
       "tests": 1
     },
@@ -423,9 +423,9 @@
     {
       "path": "src/reminders/spec.rs",
       "area": "other",
-      "lines": 858,
+      "lines": 1025,
       "doc": "The one place a reminder's text and due-time are checked.",
-      "tests": 26
+      "tests": 33
     },
     {
       "path": "src/reminders.rs",
@@ -493,9 +493,9 @@
     {
       "path": "src/telegram/router.rs",
       "area": "telegram",
-      "lines": 2042,
+      "lines": 2229,
       "doc": "Route incoming Telegram updates into KinAI's chat pipeline.",
-      "tests": 22
+      "tests": 25
     },
     {
       "path": "src/tools/calculator.rs",
@@ -701,7 +701,7 @@
     {
       "path": "frontend/src/lib/components/ReminderPopup.svelte",
       "kind": "component",
-      "lines": 529,
+      "lines": 598,
       "doc": "Due-reminder popup — shows one of `app.dueReminders` at a time, with a pager when more than one is waiting. Mounted by `+layout.svelte` next to ChangelogModal so it overlays every route. Each button calls `app.reminderAction`, which re-syncs the list and drops the id from the queue; the queue closes up and the card at the same position takes over, otherwise the popup closes. It used to show `dueRe"
     },
     {
@@ -1389,6 +1389,38 @@
     ]
   },
   "history": [
+    {
+      "version": "0.2.167",
+      "date": "2026-12-14",
+      "sections": {
+        "Fixed": [
+          {
+            "title": "A reminder sent by a script could end in the middle of a word.",
+            "detail": "The reminders API refused text over 600 characters, so scripts cut their own text at 600 wherever that fell. The API now takes up to 2,000 characters, and longer text is no longer refused: KinAI keeps it up to the last whole sentence — or, failing that, the last whole word — that fits, and ends it with \"…\". Reminders made in a chat keep their 600-character limit."
+          },
+          {
+            "title": "An opened reminder pop-up could look cut off.",
+            "detail": "After \"Show more\", a long text scrolls inside the pop-up, and a line half-hidden at the edge looked like the reminder itself was cut. The text now starts at the top and the edge fades where more text is hidden, so it reads as \"scroll for more\"."
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.2.166",
+      "date": "2026-12-14",
+      "sections": {
+        "Fixed": [
+          {
+            "title": "A Telegram voice question could be overtaken by a message typed after it.",
+            "detail": "Turning a voice message into text can take a while, and until it was done the voice message did not have its place in line. A \"continue\" typed meanwhile was answered first — without the question, which was not in the conversation yet — and the real answer only came after that extra reply. Messages are now answered in the order they were sent, so whatever you type while a voice message is being worked on waits for it and sees the question and its answer."
+          },
+          {
+            "title": "Telegram showed \"typing…\" for only five seconds after a voice message",
+            "detail": ", however long the transcription took, so a slow one looked like no reaction at all. It now shows for as long as KinAI is working on the recording. The host log also records how long the download and the transcription took, to pin down a slow one next time."
+          }
+        ]
+      }
+    },
     {
       "version": "0.2.165",
       "date": "2026-12-13",
@@ -4528,6 +4560,14 @@
     }
   ],
   "tags": [
+    {
+      "tag": "v0.2.167",
+      "date": "2026-12-14"
+    },
+    {
+      "tag": "v0.2.166",
+      "date": "2026-12-14"
+    },
     {
       "tag": "v0.2.165",
       "date": "2026-12-13"
