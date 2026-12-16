@@ -12,7 +12,7 @@
   //   * The Finish screen adapts: if no AI model was connected it shows a
   //     prominent "KinAI can't answer yet" warning with the exact fix path.
   import { api, events, type DetectedBackend, type Invite } from '$lib/api';
-  import { byPlatform } from '$lib/platform';
+  import { byPlatform, isWindows } from '$lib/platform';
   import { displayModelName } from '$lib/modelName';
   import { app } from '$lib/stores/app.svelte';
   import Logo from '$lib/components/Logo.svelte';
@@ -35,7 +35,7 @@
     { id: 'role', label: 'How will you use it', skippable: false },
     { id: 'family', label: 'Family & you', skippable: true },
     { id: 'ai', label: 'Connect your AI', skippable: true },
-    { id: 'deep', label: 'Uncensored model', skippable: true },
+    { id: 'deep', label: 'Second, deeper model', skippable: true },
     { id: 'vision', label: 'Vision (images)', skippable: true },
     { id: 'tools', label: 'Web search & tools', skippable: true },
     { id: 'imagegen', label: 'Image generation', skippable: true },
@@ -88,8 +88,10 @@
     saving = true;
     try {
       const save = SAVERS[step.id];
-      if (save) await save();
-      stepState[step.id] = 'done';
+      // A saver answers `false` when Continue was pressed on a step that was
+      // left empty: nothing was set up, so the Finish screen must not claim it.
+      const setUp = save ? await save() : true;
+      stepState[step.id] = setUp === false ? 'skipped' : 'done';
       advance();
     } catch (e) {
       saveError = String(e).replace(/^Error:\s*/, '');
@@ -399,7 +401,7 @@
   }
 
   // ---------- persistence per step (runs on Continue) ----------
-  const SAVERS: Partial<Record<StepId, () => Promise<void>>> = {
+  const SAVERS: Partial<Record<StepId, () => Promise<void | boolean>>> = {
     family: async () => {
       // Keep mode unchanged (still unconfigured) — the host only starts at Finish.
       await api.setMode({
@@ -430,7 +432,7 @@
       await app.load();
     },
     deep: async () => {
-      if (!deepBase.trim() || !deepModel.trim()) return; // nothing entered = nothing saved
+      if (!deepBase.trim() || !deepModel.trim()) return false; // nothing entered = nothing saved
       await api.setLlmDeepSettings({
         ...cfg().llm_deep,
         provider: 'llamacpp',
@@ -449,6 +451,7 @@
         failover: { label: 'Backup', base_url: vFoBase.trim(), model: vFoModel.trim(), api_key: vFoKey.trim() || null },
       });
       await app.load();
+      return on;
     },
     tools: async () => {
       await api.setMode({
@@ -467,12 +470,12 @@
       await app.load();
     },
     imagegen: async () => {
-      if (!comfyUrl.trim()) return;
+      if (!comfyUrl.trim()) return false;
       await api.setComfyConfig({ base_url: comfyUrl.trim(), default_model: 'zimage' });
       await app.load();
     },
     telegram: async () => {
-      if (!botToken.trim()) return;
+      if (!botToken.trim()) return false;
       await api.setTelegramToken({ bot_token: botToken.trim() });
       await app.load();
     },
@@ -484,6 +487,8 @@
         await api.setSttConfig({ ...cfg().stt, enabled: sttWanted });
       }
       await app.load();
+      // Set up only if a voice feature is really on (never on a platform without voice).
+      return (app.ttsSupported && ttsOn) || (sttDownloaded && sttWanted);
     },
     overlay: async () => {
       await api.setOverlaySettings({
@@ -500,7 +505,8 @@
       } catch { /* autostart plugin can fail in dev — never block setup on it */ }
       await app.load();
     },
-    invite: async () => { /* invite is created via its own button; Continue just moves on */ },
+    // The invite is created via its own button; Continue just moves on.
+    invite: async () => !!invite,
   };
 
   /** Finish: become a host, stamp setup complete, open chat. */
@@ -1099,6 +1105,14 @@
                 </div>
               {/each}
             </div>
+            {#if isWindows}
+              <div class="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm max-w-2xl">
+                <b>One Windows question to expect:</b> when KinAI opens, Windows Security may ask whether
+                KinAI may communicate on your network. Choose <b>Allow</b> — otherwise your family’s
+                devices cannot reach this computer. If you chose Cancel, allow KinAI later in
+                Windows Security → Firewall &amp; network protection → Allow an app through firewall.
+              </div>
+            {/if}
             <p class="text-xs text-white/40">This wizard won’t appear again — every setting above lives in Settings from now on.</p>
           {/if}
 
