@@ -5,6 +5,16 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.169] — 2026-12-20
+
+### Added
+
+- **Sent pictures open large too.** A picture you already sent stayed small
+  in its message, and clicking it did nothing. Now a click opens it in the
+  same viewer as a picture waiting in the message box: click to zoom in on
+  a spot, arrow keys to step through the pictures of that message, Esc to
+  close. Pictures KinAI makes itself still open in the system viewer.
+
 ## [0.2.168] — 2026-12-20
 
 ### Added
