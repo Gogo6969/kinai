@@ -5,6 +5,29 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.168] — 2026-12-20
+
+### Added
+
+- **Look at a pasted picture large before you send it.** A picture in the
+  message box showed only as a tiny thumbnail, too small to tell whether
+  you pasted the right screenshot. Click the thumbnail (it has a small
+  magnifier) and the picture opens large — over the chat window, or inside
+  the quick-ask bar. Click the picture to zoom in on that spot, click again
+  to see all of it. The top line shows the name, the size in pixels and the
+  size it will be sent at; with several pictures, the arrow keys step
+  through them. A wrong picture can be removed right there, and Esc closes
+  the preview.
+
+### Fixed
+
+- **The setup wizard's last screen no longer calls a skipped step "set
+  up".** Pressing Continue on a step left empty (second model, vision,
+  pictures, Telegram, voice, invite) counted it as done; it now shows as
+  skipped, with where to find it in Settings. A Windows host is also told
+  to choose Allow when Windows Security asks about network access, since
+  family devices cannot connect otherwise.
+
 ## [0.2.167] — 2026-12-14
 
 ### Fixed
