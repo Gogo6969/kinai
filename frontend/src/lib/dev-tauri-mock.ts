@@ -58,6 +58,11 @@ function defaultConfig() {
       provider: 'ollama', base_url: '', model: '', context_window: 8192,
       api_key: null, temperature: 0.7, max_tokens: 0, system_addendum: '', enabled: false, image_recognition: 'auto',
     },
+    llm_research: {
+      provider: 'ollama', base_url: '', model: '', context_window: 8192,
+      api_key: null, temperature: 0.7, max_tokens: 0, system_addendum: '', enabled: false, image_recognition: 'auto',
+    },
+    research: { expected_minutes: 5, stop_after_minutes: 15 },
     llm_factcheck: {
       provider: 'openai-compat', base_url: '', model: '', context_window: 65536,
       api_key: null, temperature: 0.2, max_tokens: 0, system_addendum: '', enabled: false, image_recognition: 'auto',
@@ -125,6 +130,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
         // (clients have no local LLM config; the wire is their only
         // source of truth).
         { slug: 'online', model: 'deepseek-v4-flash', alive: true },
+        // A 0.2.170+ host also advertises research; an older host does not.
+        ...(scenario === 'client-slots' ? [{ slug: 'research', model: 'mock-research', alive: true }] : []),
       ],
       host_fact_check: true,
       host_reports: true,
@@ -190,6 +197,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     scenario === 'host-one-slot' ||
     scenario === 'host-three-slots' ||
     scenario === 'host-auto' ||
+    scenario === 'host-research' ||
     scenario === 'long-thread'
   ) {
     // Host-mode scenarios for the slash menu's local-config path:
@@ -205,10 +213,16 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     // `host-auto` is `host-three-slots` with every model reachable and a
     // conversation that is on auto: its canned answer was given by the
     // high model, picked by the host (metrics.auto).
-    if (scenario === 'host-three-slots' || scenario === 'host-auto') {
+    if (scenario === 'host-three-slots' || scenario === 'host-auto' || scenario === 'host-research') {
       Object.assign(cfg.llm_balanced, { base_url: 'http://192.168.1.50:8084', model: 'local-balanced-33b', enabled: true });
       Object.assign(cfg.llm_deep, { base_url: 'http://192.168.1.50:8081', model: 'local-deep-35b', enabled: true });
-      w.__mockSlotHealth = { fast: true, balanced: scenario === 'host-auto', deep: true };
+      w.__mockSlotHealth = { fast: true, balanced: scenario !== 'host-three-slots', deep: true, research: true };
+      // `host-research`: the research model set up too (0.2.170).
+      if (scenario === 'host-research') {
+        Object.assign(cfg.llm_research, {
+          provider: 'openai-compat', base_url: 'http://192.168.1.50:8084', model: 'local-research', enabled: true,
+        });
+      }
       // Credentials present -> the per-message "fact check" button shows.
       Object.assign(cfg.llm_factcheck, {
         base_url: 'https://api.deepseek.com', model: 'deepseek-chat', api_key: 'sk-mock', enabled: true,
@@ -507,6 +521,11 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !('__TAURI_INTERNALS
     set_llm_deep_settings: (a) => { Object.assign(cfg.llm_deep, a.llm); return cfg; },
     set_llm_balanced_settings: (a) => { Object.assign(cfg.llm_balanced, a.llm); return cfg; },
     set_llm_online_settings: (a) => { Object.assign(cfg.llm_online, a.llm); return cfg; },
+    set_llm_research_settings: (a) => {
+      Object.assign(cfg.llm_research, a.llm);
+      if (a.research) Object.assign(cfg.research, a.research);
+      return cfg;
+    },
     test_searxng: async (a: any) => {
       await new Promise((r) => setTimeout(r, 400));
       if (!/^https?:\/\//.test(a?.args?.url ?? ''))

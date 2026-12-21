@@ -127,7 +127,22 @@ pub fn slot_display_name(slot: &str) -> &str {
     slot
 }
 
-pub const SLOTS: &[&str] = &["fast", "balanced", "deep", "online"];
+pub const SLOTS: &[&str] = &["fast", "balanced", "research", "deep", "online"];
+
+/// The research slot (0.2.170): long, thorough answers that may think for
+/// minutes. Only ever reached by asking for it — `/research` or the
+/// composer's picker. Auto never picks it, failover never lands on it
+/// (absent from FAILOVER_SLOTS), and Telegram does not offer it
+/// ([`offered_in_telegram`]).
+pub const RESEARCH: &str = "research";
+
+/// Whether Telegram offers a slot. Research is the one it doesn't: a
+/// Telegram chat answers one message at a time, so a research answer would
+/// hold up everything sent after it for minutes (owner's decision,
+/// 2026-12-21). A `/research` there is answered by high, with a note.
+pub fn offered_in_telegram(slot: &str) -> bool {
+    slot != RESEARCH
+}
 
 /// The slots automatic failover is allowed to reach for when a routed
 /// slot's SERVER is down.
@@ -137,6 +152,10 @@ pub const SLOTS: &[&str] = &["fast", "balanced", "deep", "online"];
 /// server going down must never silently reroute a private family
 /// conversation off the premises — the user gets there by asking for it
 /// (`/online`, or the composer's model picker), never by accident.
+///
+/// `research` is absent too: an answer that can take many minutes is
+/// something a person chooses, never what a quick question gets because
+/// its own server is down.
 pub const FAILOVER_SLOTS: &[&str] = &["fast", "balanced", "deep"];
 
 /// Settings for a slot label ("fast" / "balanced" / "deep" / "online").
@@ -145,6 +164,7 @@ pub fn slot_settings<'cfg>(cfg: &'cfg AppConfig, label: &str) -> &'cfg LlmSettin
         "deep" => &cfg.llm_deep,
         "balanced" => &cfg.llm_balanced,
         "online" => &cfg.llm_online,
+        "research" => &cfg.llm_research,
         _ => &cfg.llm,
     }
 }
@@ -213,14 +233,22 @@ pub(crate) fn failover_notice(
         slot_display_name(serving_label),
         display_model_name(&serving.model)
     );
+    // Someone who picked research is waiting for a long, thorough answer;
+    // say plainly that this one will not be. Inside the sentence, so the
+    // notice still ends in "instead._" (what strip_failover_notice finds).
+    let expect = if first_label == RESEARCH {
+        ", so this answer will be shorter than a research answer"
+    } else {
+        ""
+    };
     match why {
         Unavailable::Maintenance { until } => format!(
             "⚠️ _The **{wanted}** model is being serviced right now (planned maintenance, \
-back around {}). Answering with the backup model — {backup} — instead._\n\n",
+back around {}){expect}. Answering with the backup model — {backup} — instead._\n\n",
             local_hm(*until)
         ),
         Unavailable::Down => format!(
-            "⚠️ _The **{wanted}** model isn't available right now. Answering with the \
+            "⚠️ _The **{wanted}** model isn't available right now{expect}. Answering with the \
 backup model — {backup} — instead._\n\n"
         ),
     }
@@ -305,7 +333,127 @@ shows each slot's address — then try again.",
 /// Deliberately does NOT rewrite the per-thread sticky slot: the sticky
 /// records the user's wish; when their model comes back, the thread
 /// routes to it again on its own.
+///
+/// Research (0.2.170): a turn routed there is stopped after
+/// `research.stop_after()` (15 minutes by default). What it wrote so far
+/// is kept and a note says why it ended; the person's own Stop still ends
+/// it at once. Its server may also stay silent longer before it counts as
+/// down (`research.stream_idle()`), because it can think for minutes
+/// before the first word.
 pub async fn run_turn_with_slot_failover<F>(
+    route: crate::vision::Route,
+    state: &crate::AppState,
+    cfg: &AppConfig,
+    routed_slot: &str,
+    messages: Vec<crate::context::ChatMessage>,
+    tools: Vec<crate::tools::registry::ToolDef>,
+    tool_runtime: crate::tools::registry::ToolRuntime,
+    handlers: crate::tools::loop_pipeline::PipelineHandlers,
+    cancel: tokio_util::sync::CancellationToken,
+    max_tokens_for: F,
+) -> anyhow::Result<ServedTurn>
+where
+    F: Fn(&LlmSettings, &[crate::context::ChatMessage]) -> Option<usize>,
+{
+    if routed_slot != RESEARCH {
+        return run_turn_with_slot_failover_inner(
+            route, state, cfg, routed_slot, messages, tools, tool_runtime, handlers, cancel, max_tokens_for,
+        )
+        .await;
+    }
+    let on_token = handlers.on_token.clone();
+    let settings = slot_settings(cfg, routed_slot).clone();
+    with_time_limit(cfg.research.stop_after(), cancel, on_token, routed_slot, settings, |turn_cancel| {
+        run_turn_with_slot_failover_inner(
+            route, state, cfg, routed_slot, messages, tools, tool_runtime, handlers, turn_cancel, max_tokens_for,
+        )
+    })
+    .await
+}
+
+/// Run `turn` with a hard time limit (the research mode's). `turn` gets a
+/// child of the person's own Stop token: their Stop still ends it at once
+/// and is reported as usual; the timer ends only this turn, keeps what was
+/// written so far and adds a note saying why it ended. The timer task ends
+/// with the turn (dropping the guard cancels the child token).
+async fn with_time_limit<Fut>(
+    limit: std::time::Duration,
+    cancel: tokio_util::sync::CancellationToken,
+    on_token: std::sync::Arc<dyn Fn(String) + Send + Sync>,
+    routed_slot: &str,
+    settings: LlmSettings,
+    turn: impl FnOnce(tokio_util::sync::CancellationToken) -> Fut,
+) -> anyhow::Result<ServedTurn>
+where
+    Fut: std::future::Future<Output = anyhow::Result<ServedTurn>>,
+{
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let turn_cancel = cancel.child_token();
+    let _end_timer = turn_cancel.clone().drop_guard();
+    let timed_out = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let (token, flag) = (turn_cancel.clone(), timed_out.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = token.cancelled() => {}
+                _ = tokio::time::sleep(limit) => {
+                    flag.store(true, Ordering::SeqCst);
+                    token.cancel();
+                }
+            }
+        });
+    }
+    let outcome = turn(turn_cancel.clone()).await;
+    if !timed_out.load(Ordering::SeqCst) || cancel.is_cancelled() {
+        return outcome;
+    }
+    let minutes = limit.as_secs() / 60;
+    tracing::info!("research turn stopped at its {minutes}-minute limit");
+    match outcome {
+        Ok(mut served) => {
+            let kept = served.result.final_content.trim();
+            let had_text = !kept.is_empty() && kept != crate::tools::loop_pipeline::STOPPED_NOTE;
+            let note = research_time_limit_note(minutes, had_text);
+            if had_text {
+                (on_token)(note.clone());
+                served.result.final_content = format!("{}{note}", served.result.final_content);
+            } else {
+                let note = note.trim_start().to_string();
+                (on_token)(note.clone());
+                served.result.final_content = note;
+            }
+            Ok(served)
+        }
+        // Stopped before anything came back (the request itself was still
+        // waiting): say so instead of a bare "cancelled".
+        Err(_) => {
+            let note = research_time_limit_note(minutes, false).trim_start().to_string();
+            (on_token)(note.clone());
+            Ok(ServedTurn {
+                slot_label: routed_slot.to_string(),
+                settings,
+                result: crate::tools::loop_pipeline::PipelineResult { final_content: note },
+            })
+        }
+    }
+}
+
+/// The line that ends a research answer stopped at its time limit.
+pub(crate) fn research_time_limit_note(minutes: u64, had_text: bool) -> String {
+    if had_text {
+        format!(
+            "\n\n⏱️ _Research stopped here after {minutes} minutes — the time limit for one research \
+answer. A narrower question usually finishes sooner._"
+        )
+    } else {
+        format!(
+            "\n\n⏱️ _Research stopped after {minutes} minutes without finishing an answer — the time \
+limit for one research answer. A narrower question usually finishes sooner._"
+        )
+    }
+}
+
+async fn run_turn_with_slot_failover_inner<F>(
     route: crate::vision::Route,
     state: &crate::AppState,
     cfg: &AppConfig,
@@ -488,7 +636,10 @@ where
         }
 
         let tools_ran = std::sync::Arc::new(AtomicBool::new(false));
-        let llm = crate::llm::LlmClient::new(settings.clone());
+        let mut llm = crate::llm::LlmClient::new(settings.clone());
+        if label == RESEARCH {
+            llm = llm.with_stream_idle(cfg.research.stream_idle());
+        }
         let attempt = crate::vision::run_with_route(
             crate::vision::Route::Chat,
             cfg,
@@ -836,6 +987,52 @@ pub(crate) fn display_model_name(model: &str) -> String {
     }
 }
 
+/// What a bare `/research` in Telegram answers: Research is not run there.
+pub fn research_not_in_telegram(cfg: &AppConfig) -> String {
+    let n = cfg.research.expected_minutes.max(1);
+    let unit = if n == 1 { "minute" } else { "minutes" };
+    format!(
+        "🔬 Research only works in the KinAI app. A research answer can take up to {n} {unit}, \
+and a Telegram chat answers one message at a time, so everything you sent after it would \
+wait. For a thorough answer here, use /high."
+    )
+}
+
+/// Telegram does not run research ([`offered_in_telegram`]). A message
+/// routed there — `/research …`, or a chat whose sticky slot was set to
+/// research in the app — is answered by high instead (fast when high is
+/// not set up). Returns the route to use and, when it was changed, the
+/// note that opens the answer; the caller also moves the chat's sticky
+/// slot to the returned one, so the note is said once, not on every
+/// message.
+pub fn research_in_telegram<'cfg>(
+    cfg: &'cfg AppConfig,
+    route: ResolvedRoute<'cfg>,
+) -> (ResolvedRoute<'cfg>, Option<String>) {
+    if route.slot_label != RESEARCH {
+        return (route, None);
+    }
+    let (label, settings) = effective_slot(cfg, "balanced");
+    let name = slot_display_name(label);
+    let note = format!(
+        "🔬 _Research only works in the KinAI app — here it would hold up this chat for minutes. \
+The {name} model answered instead, and this chat now stays on {name}._\n\n"
+    );
+    (ResolvedRoute { settings, slot_label: label, auto: false, ..route }, Some(note))
+}
+
+/// What someone is told when they switch to research: that it takes its
+/// time, and how long. The number is `research.expected_minutes`.
+pub fn research_notice(cfg: &AppConfig) -> String {
+    let n = cfg.research.expected_minutes.max(1);
+    let unit = if n == 1 { "minute" } else { "minutes" };
+    format!(
+        "\n\n🔬 **Research takes its time.** Answers are longer and more thorough — it thinks \
+first, and often searches the web. One answer can take up to {n} {unit}, and the first words \
+may only appear after a minute or more. Auto never picks Research."
+    )
+}
+
 pub fn switch_confirmation(
     cfg: &AppConfig,
     route: &ResolvedRoute,
@@ -868,6 +1065,9 @@ pub fn switch_confirmation(
             others.join(" or ")
         )
     };
+    if label == RESEARCH {
+        msg.push_str(&research_notice(cfg));
+    }
     let failover_available = failover_available(cfg, label);
     // Honest heads-up when the wanted slot's server failed its liveness
     // probe — the switch still sticks (the wish is recorded), but the
@@ -1166,6 +1366,10 @@ pub fn help_markdown(cfg: &AppConfig) -> String {
             let line = match **slot {
                 "fast" => format!("`/fast` — the everyday model (`{m}`), answers instantly\n"),
                 "balanced" => format!("`/high` — thinks longer before it answers (`{m}`): for questions that need working out\n"),
+                "research" => format!(
+                    "`/research` — longer, more thorough answers (`{m}`); one can take up to {} minutes. Never picked by auto\n",
+                    cfg.research.expected_minutes
+                ),
                 "online" => format!("`/online` — an online model (`{m}`) on someone else's servers: use it when the question needs more than the models at home can give. What you type goes over the internet\n"),
                 _ => format!("`/uncensored` — the uncensored model (`{m}`): answers what the others decline, slower\n"),
             };
@@ -1209,7 +1413,11 @@ pub fn help_markdown(cfg: &AppConfig) -> String {
 /// `**`/`` ` ``).
 pub fn help_html(cfg: &AppConfig) -> String {
     let comfy_on = crate::comfyui::is_configured(&cfg.comfyui.base_url);
-    let active: Vec<&&str> = SLOTS.iter().filter(|s| slot_settings(cfg, s).is_active()).collect();
+    // Telegram: research is not offered there (see `offered_in_telegram`).
+    let active: Vec<&&str> = SLOTS
+        .iter()
+        .filter(|s| offered_in_telegram(s) && slot_settings(cfg, s).is_active())
+        .collect();
     let esc = telegram_html_escape;
     let mut out = String::from("<b>KinAI Commands</b>\n");
 
@@ -1792,6 +2000,151 @@ mod routing_tests {
         let md = help_markdown(&cfg);
         assert!(!md.contains("/balanced") && !md.contains("**Models**"));
     }
+
+    // ---- research (0.2.170) -------------------------------------------
+
+    fn cfg_with_research() -> AppConfig {
+        let mut cfg = cfg_three_slots();
+        cfg.llm_research.base_url = "http://192.168.1.50:8084".into();
+        cfg.llm_research.model = "research-m".into();
+        cfg.llm_research.enabled = true;
+        cfg
+    }
+
+    #[tokio::test]
+    async fn research_is_reached_by_asking_for_it_and_says_how_long_it_takes() {
+        let db = fresh_db().await;
+        let cfg = cfg_with_research();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t.id, "/research why do leaves change colour?").await;
+        assert_eq!(r.slot_label, RESEARCH);
+        assert_eq!(r.settings.model, "research-m");
+        assert_eq!(r.stripped_content, "why do leaves change colour?");
+        assert!(!r.auto);
+        // It sticks like any other mode the person picked.
+        let r = route_for(&db, &cfg, "host", &t.id, "and why do some stay green?").await;
+        assert_eq!(r.slot_label, RESEARCH);
+
+        // Picking it (the picker sends a bare `/research`) explains the wait.
+        let t2 = db.create_thread("host", Some("t2")).await.unwrap();
+        let r = route_for(&db, &cfg, "host", &t2.id, "/research").await;
+        assert!(r.bare_switch);
+        let said = switch_confirmation(&cfg, &r, Some(true));
+        assert!(said.contains("**research**"), "{said}");
+        assert!(said.contains("up to 5 minutes"), "{said}");
+        assert!(said.contains("Auto never picks Research"), "{said}");
+        // The number is the setting, not a constant.
+        let mut cfg9 = cfg.clone();
+        cfg9.research.expected_minutes = 9;
+        assert!(switch_confirmation(&cfg9, &r, Some(true)).contains("up to 9 minutes"));
+        // Other modes say nothing about it.
+        let r = route_for(&db, &cfg, "host", &t2.id, "/high").await;
+        assert!(!switch_confirmation(&cfg, &r, Some(true)).contains("Research takes its time"));
+    }
+
+    /// THE promise: a conversation on auto never lands on research, whatever
+    /// the message says — research is only ever what someone picks.
+    #[tokio::test]
+    async fn auto_never_routes_to_research() {
+        let db = fresh_db().await;
+        let cfg = cfg_with_research();
+        let t = db.create_thread("host", Some("t")).await.unwrap();
+        assert_eq!(db.thread_active_slot("host", &t.id).await.unwrap().as_deref(), Some(AUTO));
+        let questions = [
+            "hi",
+            "research the history of the printing press for me",
+            "do a deep research on heat pumps vs gas boilers with sources",
+            "compare the three biggest electric cars in detail and explain the trade-offs step by step",
+            "I need a thorough, comprehensive report: why did the Roman Empire fall? Consider economy, army, politics.",
+            "/auto research this thoroughly please",
+            "thanks",
+        ];
+        for q in questions {
+            db.append_message(&t.id, "user", "You", q, &[]).await.unwrap();
+            let r = route_for(&db, &cfg, "host", &t.id, q).await;
+            assert!(r.auto, "{q}");
+            assert!(
+                r.slot_label == "fast" || r.slot_label == "balanced",
+                "auto picked {} for {q:?}",
+                r.slot_label
+            );
+        }
+        // A document doesn't change that either.
+        let r = route_for_turn(&db, &cfg, "host", &t.id, "summarise this report thoroughly", true).await;
+        assert_eq!((r.slot_label, r.auto), ("balanced", true));
+    }
+
+    #[test]
+    fn research_is_never_a_failover_target() {
+        assert!(!FAILOVER_SLOTS.contains(&RESEARCH));
+        assert!(SLOTS.contains(&RESEARCH));
+        // fast + research only: fast going down has no backup to promise.
+        let mut cfg = AppConfig::default();
+        cfg.llm_research.base_url = "http://192.168.1.50:8084".into();
+        cfg.llm_research.model = "research-m".into();
+        cfg.llm_research.enabled = true;
+        assert!(!failover_available(&cfg, "fast"));
+        // A mode that isn't set up never falls back to research.
+        cfg.llm.enabled = false;
+        assert_ne!(effective_slot(&cfg, "deep").0, RESEARCH);
+        assert_ne!(effective_slot(&cfg, "balanced").0, RESEARCH);
+    }
+
+    #[test]
+    fn research_timing_never_cuts_below_what_people_were_told() {
+        let mut r = crate::config::ResearchSettings::default();
+        assert_eq!((r.expected_minutes, r.stop_after_minutes), (5, 15));
+        assert_eq!(r.stop_after(), std::time::Duration::from_secs(15 * 60));
+        assert_eq!(r.stream_idle(), std::time::Duration::from_secs(10 * 60));
+        r.expected_minutes = 20;
+        assert_eq!(r.stop_after(), std::time::Duration::from_secs(20 * 60), "never stop before the promised time");
+        r.expected_minutes = 3;
+        r.stop_after_minutes = 4;
+        assert_eq!(r.stream_idle(), std::time::Duration::from_secs(4 * 60), "silence limit within the hard stop");
+        r.expected_minutes = 0;
+        r.stop_after_minutes = 0;
+        assert_eq!(r.stop_after(), std::time::Duration::from_secs(60));
+        // A config without the section, or with half of it, gets the defaults.
+        let parsed: crate::config::ResearchSettings = toml::from_str("stop_after_minutes = 30").unwrap();
+        assert_eq!((parsed.expected_minutes, parsed.stop_after_minutes), (5, 30));
+    }
+
+    #[test]
+    fn telegram_does_not_run_research() {
+        let cfg = cfg_with_research();
+        assert!(help_markdown(&cfg).contains("`/research`"), "the app's help lists it");
+        assert!(!help_html(&cfg).contains("/research"), "Telegram's help does not");
+        assert!(!offered_in_telegram(RESEARCH));
+        for s in ["fast", "balanced", "deep", "online"] {
+            assert!(offered_in_telegram(s), "{s}");
+        }
+        // A message routed to research is answered by high, with a note.
+        let route = ResolvedRoute {
+            settings: &cfg.llm_research,
+            stripped_content: "why is the sky blue?".into(),
+            slot_label: RESEARCH,
+            bare_switch: false,
+            auto: false,
+        };
+        let (r, note) = research_in_telegram(&cfg, route);
+        assert_eq!(r.slot_label, "balanced");
+        assert_eq!(r.settings.model, "balanced-33b");
+        assert_eq!(r.stripped_content, "why is the sky blue?");
+        let note = note.expect("a note");
+        assert!(note.contains("only works in the KinAI app") && note.contains("high"), "{note}");
+        // Anything else passes untouched.
+        let route = ResolvedRoute {
+            settings: &cfg.llm,
+            stripped_content: "hi".into(),
+            slot_label: "fast",
+            bare_switch: false,
+            auto: true,
+        };
+        let (r, note) = research_in_telegram(&cfg, route);
+        assert_eq!((r.slot_label, r.auto), ("fast", true));
+        assert!(note.is_none());
+        assert!(research_not_in_telegram(&cfg).contains("up to 5 minutes"));
+    }
 }
 
 #[cfg(test)]
@@ -2232,6 +2585,160 @@ mod failover_scenario_tests {
         assert!(all_down_message(&tried, None, true, false).contains("/online"));
         assert!(!all_down_message(&tried, None, false, false).contains("/online"));
         assert!(!all_down_message(&tried, None, true, true).contains("/online"), "a picture can't be offered to a model that can't see");
+    }
+
+    // ---- research (0.2.170) -------------------------------------------
+
+    #[tokio::test]
+    async fn a_dead_research_server_falls_over_like_high_and_says_the_answer_is_shorter() {
+        let backup = fake_llm("backup", false, true).await;
+        let mut cfg = cfg(DEAD, &backup.base_url);
+        slot(&mut cfg.llm_research, DEAD, "ds-research");
+        let st = state(&cfg).await;
+        let (res, _) = run(&st, &cfg, crate::vision::Route::Chat, RESEARCH, user("hi", vec![])).await;
+        let served = res.expect("the backup must answer");
+        assert_eq!(served.slot_label, "deep");
+        let text = &served.result.final_content;
+        assert!(text.contains("answer from backup"), "{text}");
+        assert!(
+            text.starts_with("⚠️ _The **research** model isn't available right now, so this answer will be shorter than a research answer."),
+            "{text}"
+        );
+        // The notice is still recognised, so it never reaches a later prompt.
+        assert_eq!(strip_failover_notice(text), "answer from backup");
+    }
+
+    #[tokio::test]
+    async fn failover_never_lands_on_research() {
+        let research = fake_llm("research", false, true).await;
+        let mut cfg = cfg(DEAD, DEAD);
+        slot(&mut cfg.llm_research, &research.base_url, "ds-research");
+        let st = state(&cfg).await;
+        let (res, _) = run(&st, &cfg, crate::vision::Route::Chat, "fast", user("hi", vec![])).await;
+        assert!(res.is_err(), "every home server for fast is down: an honest error, not research");
+        assert_eq!(research.chat_hits.load(Ordering::SeqCst), 0, "research was never asked");
+    }
+
+    #[tokio::test]
+    async fn a_research_answer_on_a_live_server_is_served_by_research() {
+        let research = fake_llm("research", false, true).await;
+        let backup = fake_llm("backup", false, true).await;
+        let mut cfg = cfg(DEAD, &backup.base_url);
+        slot(&mut cfg.llm_research, &research.base_url, "ds-research");
+        let st = state(&cfg).await;
+        let (res, _) = run(&st, &cfg, crate::vision::Route::Chat, RESEARCH, user("hi", vec![])).await;
+        let served = res.expect("research answers");
+        assert_eq!(served.slot_label, RESEARCH);
+        assert_eq!(served.result.final_content, "answer from research");
+        assert_eq!(backup.chat_hits.load(Ordering::SeqCst), 0);
+    }
+
+    fn served(text: &str) -> ServedTurn {
+        ServedTurn {
+            slot_label: RESEARCH.into(),
+            settings: LlmSettings::default_empty(),
+            result: crate::tools::loop_pipeline::PipelineResult { final_content: text.into() },
+        }
+    }
+
+    fn recorder() -> (Arc<dyn Fn(String) + Send + Sync>, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        (Arc::new(move |t: String| s2.lock().unwrap().push(t)), seen)
+    }
+
+    #[tokio::test]
+    async fn the_time_limit_stops_the_turn_and_keeps_what_was_written() {
+        let (on_token, seen) = recorder();
+        let out = with_time_limit(
+            std::time::Duration::from_millis(60),
+            tokio_util::sync::CancellationToken::new(),
+            on_token,
+            RESEARCH,
+            LlmSettings::default_empty(),
+            |turn_cancel| async move {
+                // A turn that would run for ever: it stops only when told.
+                turn_cancel.cancelled().await;
+                Ok(served("Half of a long answer"))
+            },
+        )
+        .await
+        .expect("kept, not an error");
+        let text = &out.result.final_content;
+        assert!(text.starts_with("Half of a long answer"), "{text}");
+        assert!(text.contains("Research stopped here after"), "{text}");
+        assert!(seen.lock().unwrap().iter().any(|t| t.contains("Research stopped")), "shown live too");
+
+        // Nothing written yet: the note alone, not "_(stopped)_".
+        let (on_token, _) = recorder();
+        let out = with_time_limit(
+            std::time::Duration::from_millis(60),
+            tokio_util::sync::CancellationToken::new(),
+            on_token,
+            RESEARCH,
+            LlmSettings::default_empty(),
+            |turn_cancel| async move {
+                turn_cancel.cancelled().await;
+                Ok(served(crate::tools::loop_pipeline::STOPPED_NOTE))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(out.result.final_content.starts_with("⏱️ _Research stopped after"), "{}", out.result.final_content);
+
+        // Still waiting for the server when time ran out: a note, not an error.
+        let (on_token, _) = recorder();
+        let out = with_time_limit(
+            std::time::Duration::from_millis(60),
+            tokio_util::sync::CancellationToken::new(),
+            on_token,
+            RESEARCH,
+            LlmSettings::default_empty(),
+            |turn_cancel| async move {
+                turn_cancel.cancelled().await;
+                Err(anyhow::anyhow!("cancelled before LLM responded"))
+            },
+        )
+        .await
+        .expect("a note, not an error");
+        assert!(out.result.final_content.contains("without finishing an answer"));
+    }
+
+    #[tokio::test]
+    async fn a_quick_answer_and_the_persons_own_stop_are_left_alone() {
+        // Finishes in time: untouched.
+        let (on_token, _) = recorder();
+        let out = with_time_limit(
+            std::time::Duration::from_secs(60),
+            tokio_util::sync::CancellationToken::new(),
+            on_token,
+            RESEARCH,
+            LlmSettings::default_empty(),
+            |_| async { Ok(served("A full answer.")) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.result.final_content, "A full answer.");
+
+        // The person pressed Stop: their stop, not the time limit's.
+        let stop = tokio_util::sync::CancellationToken::new();
+        let stop2 = stop.clone();
+        let (on_token, _) = recorder();
+        let out = with_time_limit(
+            std::time::Duration::from_secs(60),
+            stop,
+            on_token,
+            RESEARCH,
+            LlmSettings::default_empty(),
+            |turn_cancel| async move {
+                stop2.cancel();
+                turn_cancel.cancelled().await;
+                Ok(served(crate::tools::loop_pipeline::STOPPED_NOTE))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.result.final_content, crate::tools::loop_pipeline::STOPPED_NOTE);
     }
 }
 

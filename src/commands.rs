@@ -113,6 +113,29 @@ pub async fn set_llm_balanced_settings(
     Ok(cfg)
 }
 
+/// Persist the RESEARCH slot (0.2.170) and, when given, its timing —
+/// "an answer can take up to N minutes" and the hard stop. Same shape as
+/// `set_llm_online_settings`; clearing the base URL removes the slot.
+#[tauri::command]
+pub async fn set_llm_research_settings(
+    state: tauri::State<'_, SharedState>,
+    llm: crate::config::LlmSettings,
+    research: Option<crate::config::ResearchSettings>,
+) -> Result<AppConfig> {
+    let cfg = {
+        let mut cfg = state.config.write();
+        cfg.llm_research = llm;
+        if let Some(r) = research {
+            cfg.research = r;
+        }
+        cfg.clone()
+    };
+    cfg.save().map_err(err)?;
+    state.slot_health.lock().remove(crate::slash::RESEARCH);
+    crate::telegram::refresh_command_menu(&state);
+    Ok(cfg)
+}
+
 /// Persist the ONLINE LLM slot — a hosted, OpenAI-compatible model
 /// reachable as `/online` in chat. Same shape as `set_llm_settings`,
 /// targets `cfg.llm_online`.

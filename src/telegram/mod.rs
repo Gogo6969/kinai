@@ -301,9 +301,10 @@ fn command_menu(cfg: &crate::config::AppConfig) -> Vec<api::BotCommand> {
         });
     }
 
+    // Research is not offered in Telegram (slash::offered_in_telegram).
     let active: Vec<&&str> = crate::slash::SLOTS
         .iter()
-        .filter(|s| crate::slash::slot_settings(cfg, s).is_active())
+        .filter(|s| crate::slash::offered_in_telegram(s) && crate::slash::slot_settings(cfg, s).is_active())
         .collect();
     if active.len() >= 2 {
         for slot in &active {
@@ -373,6 +374,7 @@ mod menu_tests {
                 "balanced" => set(&mut cfg.llm_balanced, "bal-m"),
                 "deep" => set(&mut cfg.llm_deep, "deep-m"),
                 "online" => set(&mut cfg.llm_online, "online-m"),
+                "research" => set(&mut cfg.llm_research, "research-m"),
                 other => panic!("unknown slot {other}"),
             }
         }
@@ -400,18 +402,22 @@ mod menu_tests {
     }
 
     /// Guards against the same drift for any slot added later: whatever
-    /// is in slash::SLOTS and active must be offered.
+    /// is in slash::SLOTS, active and meant for Telegram must be offered —
+    /// and research, which Telegram does not run, must not be.
     #[test]
     fn menu_covers_the_whole_slot_table() {
         let all: Vec<&str> = crate::slash::SLOTS.to_vec();
         let cfg = cfg_with_slots(&all);
         let n = names(&cfg);
         for slot in crate::slash::SLOTS {
-            assert!(
-                n.contains(&crate::slash::slot_display_name(slot).to_string()),
-                "slot /{slot} exists in SLOTS but is not offered in Telegram: {n:?}"
-            );
+            let offered = n.contains(&crate::slash::slot_display_name(slot).to_string());
+            if crate::slash::offered_in_telegram(slot) {
+                assert!(offered, "slot /{slot} exists in SLOTS but is not offered in Telegram: {n:?}");
+            } else {
+                assert!(!offered, "slot /{slot} must not be offered in Telegram: {n:?}");
+            }
         }
+        assert!(!n.contains(&"research".to_string()), "{n:?}");
     }
 
     /// A slot the host never configured must not be advertised — tapping

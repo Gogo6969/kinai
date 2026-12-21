@@ -430,11 +430,18 @@ async fn run_turn_for_peer<R: Runtime>(
         api.send_message(chat_id, &format!("🔀 {}", crate::slash::auto_confirmation(&cfg))).await?;
         return Ok(());
     }
+    // Bare `/research`: not run in Telegram (see slash::offered_in_telegram)
+    // — say why, and leave the chat on the model it is on.
+    if trimmed_lc == format!("/{}", crate::slash::RESEARCH) {
+        api.send_message(chat_id, &crate::slash::research_not_in_telegram(&cfg)).await?;
+        return Ok(());
+    }
     if let Some(slot) = crate::slash::SLOTS
         .iter()
         .find(|s| {
-            trimmed_lc == format!("/{s}")
-                || trimmed_lc == format!("/{}", crate::slash::slot_display_name(s))
+            crate::slash::offered_in_telegram(s)
+                && (trimmed_lc == format!("/{s}")
+                    || trimmed_lc == format!("/{}", crate::slash::slot_display_name(s)))
         })
         .copied()
     {
@@ -451,7 +458,11 @@ async fn run_turn_for_peer<R: Runtime>(
         };
         let mut others: Vec<String> = crate::slash::SLOTS
             .iter()
-            .filter(|s| **s != slot && crate::slash::slot_settings(&cfg, s).is_active())
+            .filter(|s| {
+                **s != slot
+                    && crate::slash::offered_in_telegram(s)
+                    && crate::slash::slot_settings(&cfg, s).is_active()
+            })
             .map(|s| format!("`/{}`", crate::slash::slot_display_name(s)))
             .collect();
         if crate::slash::auto_available(&cfg) {
@@ -513,6 +524,15 @@ back, unless you switch model yourself.",
     let has_document = attachments.iter().any(|a| a.kind == "file");
     let route_pick =
         crate::slash::route_for_turn(&state.db, &cfg, peer_id, &thread_id, content, has_document).await;
+    // Research is not run in Telegram: high answers instead, with a note,
+    // and the chat moves to high so the note is said once.
+    let (route_pick, research_note) = crate::slash::research_in_telegram(&cfg, route_pick);
+    if research_note.is_some() {
+        let _ = state
+            .db
+            .set_thread_active_slot(peer_id, &thread_id, Some(route_pick.slot_label))
+            .await;
+    }
     let llm_route_content = route_pick.stripped_content.clone();
 
     // Slash commands intercept BEFORE the LLM — using the stripped
@@ -962,6 +982,9 @@ back, unless you switch model yourself.",
     // body — surface that as an actionable note instead of a cryptic error.
     if result.final_content.trim().is_empty() {
         result.final_content = crate::tools::loop_pipeline::EMPTY_REPLY_NOTE.to_string();
+    }
+    if let Some(note) = &research_note {
+        result.final_content = format!("{note}{}", result.final_content);
     }
     let total_ms = started.elapsed().as_millis() as u64;
     let output_tokens =

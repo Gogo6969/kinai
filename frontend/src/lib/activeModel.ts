@@ -35,7 +35,7 @@ import type { Message, TurnMetrics } from './api';
  *  `fast` or `balanced`, picked by the host for each message (0.2.162+,
  *  see src/auto.rs). It is listed here because the composer label and the
  *  model menu treat it like one. */
-export type SlotSlug = 'fast' | 'balanced' | 'deep' | 'online' | 'auto';
+export type SlotSlug = 'fast' | 'balanced' | 'research' | 'deep' | 'online' | 'auto';
 
 /** What a person sees and types for a slot. Two differ from their key:
  *  `deep` is called "uncensored" (0.2.134) and `balanced` is called
@@ -59,7 +59,7 @@ export function slotCommand(slug: string): string {
  *  the balanced slot, so they resolve to those keys — without this the
  *  composer's slot chip would not follow them until the reply arrived. */
 export function slotFromCommand(text: string): SlotSlug | null {
-  const m = /^\s*\/(fast|balanced|high|deep|uncensored|online|auto)(?=\s|$)/i.exec(text ?? '');
+  const m = /^\s*\/(fast|balanced|high|research|deep|uncensored|online|auto)(?=\s|$)/i.exec(text ?? '');
   if (!m) return null;
   const word = m[1].toLowerCase();
   if (word === 'uncensored') return 'deep';
@@ -91,7 +91,7 @@ export function activeSlot(
       // show the default, whatever it was really on.
       const mt = metrics[m.id] ?? m.metrics ?? undefined;
       const slot = mt?.slot;
-      if (slot === 'fast' || slot === 'balanced' || slot === 'deep' || slot === 'online') {
+      if (slot === 'fast' || slot === 'balanced' || slot === 'research' || slot === 'deep' || slot === 'online') {
         // The host chose that model itself: the conversation is on auto,
         // and the next message may get the other one.
         return mt?.auto ? 'auto' : slot;

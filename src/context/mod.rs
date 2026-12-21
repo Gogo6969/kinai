@@ -361,6 +361,7 @@ pub fn slot_label_for(cfg: &crate::config::AppConfig, s: &crate::config::LlmSett
     [
         ("fast", &cfg.llm),
         ("balanced", &cfg.llm_balanced),
+        ("research", &cfg.llm_research),
         ("deep", &cfg.llm_deep),
         ("online", &cfg.llm_online),
     ]
@@ -422,6 +423,7 @@ replaces that. If a saved fact contradicts this list, this list is right.\n\n",
     let all: Vec<String> = [
         ("fast", &cfg.llm),
         ("balanced", &cfg.llm_balanced),
+        ("research", &cfg.llm_research),
         ("deep", &cfg.llm_deep),
         ("online", &cfg.llm_online),
     ]
@@ -433,7 +435,7 @@ replaces that. If a saved fact contradicts this list, this list is right.\n\n",
         // Every slot is listed, the active one included: failover
         // rewrites only the line above, so this roster must stand on its
         // own rather than being defined as "the others".
-        out.push_str("- All models configured on this host (the family switches with /fast, /high, /deep, /online):\n");
+        out.push_str("- All models configured on this host (the family switches with /fast, /high, /research, /deep, /online):\n");
         out.push_str(&all.join("\n"));
         out.push('\n');
         if crate::slash::auto_available(cfg) {

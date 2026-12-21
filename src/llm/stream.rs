@@ -362,9 +362,15 @@ pub struct StreamHandle {
     pub cancel: CancellationToken,
 }
 
+/// How long a stream may stay completely silent before it is treated as
+/// dead, unless the caller asks for another limit (see
+/// `LlmClient::with_stream_idle`).
+pub const DEFAULT_STREAM_IDLE: std::time::Duration = std::time::Duration::from_secs(300);
+
 pub async fn open(
     request: reqwest::RequestBuilder,
     cancel: CancellationToken,
+    idle: std::time::Duration,
 ) -> Result<StreamHandle> {
     // Honor cancellation while the initial HTTP send is in flight.
     // Without this select, a stalled LLM (TCP connect succeeded but
@@ -395,7 +401,7 @@ pub async fn open(
     let cancel_for_task = cancel.clone();
 
     tokio::spawn(async move {
-        if let Err(e) = pump(resp, tx.clone(), cancel_for_task).await {
+        if let Err(e) = pump(resp, tx.clone(), cancel_for_task, idle).await {
             let _ = tx.send(ChatDelta::Error(e.to_string()));
         }
     });
@@ -409,6 +415,7 @@ async fn pump(
     resp: reqwest::Response,
     tx: mpsc::UnboundedSender<ChatDelta>,
     cancel: CancellationToken,
+    idle: std::time::Duration,
 ) -> Result<()> {
     use eventsource_stream::Eventsource;
     let mut events = resp.bytes_stream().eventsource();
@@ -423,7 +430,9 @@ async fn pump(
     // server goes silent for this long we treat the connection as dead so the
     // turn doesn't hang forever. Generous enough to cover prompt prefill on a
     // large model + long context before the first token arrives.
-    const INACTIVITY: std::time::Duration = std::time::Duration::from_secs(300);
+    // `idle` is DEFAULT_STREAM_IDLE (5 min) except for the research mode,
+    // whose answers can think for many minutes before anything streams.
+    let idle_minutes = (idle.as_secs() + 30) / 60;
 
     loop {
         tokio::select! {
@@ -431,13 +440,13 @@ async fn pump(
                 let _ = tx.send(ChatDelta::Done { reason: "cancelled".into() });
                 return Ok(());
             }
-            next = tokio::time::timeout(INACTIVITY, events.next()) => {
+            next = tokio::time::timeout(idle, events.next()) => {
                 let next = match next {
                     Ok(n) => n,
                     Err(_elapsed) => {
-                        let _ = tx.send(ChatDelta::Error(
-                            "the model server went silent for 5 minutes — connection treated as stalled".into(),
-                        ));
+                        let _ = tx.send(ChatDelta::Error(format!(
+                            "the model server went silent for {idle_minutes} minutes — connection treated as stalled"
+                        )));
                         return Ok(());
                     }
                 };

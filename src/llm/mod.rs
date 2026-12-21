@@ -20,6 +20,9 @@ pub use stream::{ChatDelta, StreamHandle};
 pub struct LlmClient {
     pub settings: LlmSettings,
     pub http: reqwest::Client,
+    /// How long a streamed answer may stay silent before it counts as a
+    /// dead server. 5 minutes, except for the research mode.
+    pub stream_idle: std::time::Duration,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,7 +111,13 @@ impl LlmClient {
             .connect_timeout(std::time::Duration::from_secs(4))
             .build()
             .expect("reqwest client");
-        Self { settings, http }
+        Self { settings, http, stream_idle: stream::DEFAULT_STREAM_IDLE }
+    }
+
+    /// The same client with another silence limit for streamed answers.
+    pub fn with_stream_idle(mut self, idle: std::time::Duration) -> Self {
+        self.stream_idle = idle;
+        self
     }
 
     pub async fn list_models(&self) -> Result<Vec<String>> {
@@ -189,7 +198,7 @@ impl LlmClient {
                 builder = builder.bearer_auth(key);
             }
         }
-        stream::open(builder, cancel).await
+        stream::open(builder, cancel, self.stream_idle).await
     }
 
     /// Non-streaming chat completion. Used internally for short calls like tool re-prompting.

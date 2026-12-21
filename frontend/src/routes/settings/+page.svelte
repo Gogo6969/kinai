@@ -5,6 +5,7 @@
     type ClientSettings,
     type ComfyConfig,
     type LlmSettings,
+    type ResearchSettings,
     type OverlaySettings,
     type TelegramLinkStatus,
     type Theme,
@@ -92,6 +93,21 @@
     // while the base URL is empty.
     enabled: true,
   });
+  // Research model (0.2.170) — long, thorough answers that can take
+  // minutes (`/research`). Manual only: auto never picks it, failover never
+  // lands on it, Telegram does not offer it. Empty until set up.
+  let llmResearch = $state<LlmSettings>({
+    provider: 'openai-compat',
+    base_url: '',
+    model: '',
+    context_window: 262144,
+    api_key: null,
+    temperature: 0.3,
+    max_tokens: 0,
+    system_addendum: '', image_recognition: 'auto',
+    enabled: true,
+  });
+  let researchTiming = $state<ResearchSettings>({ expected_minutes: 5, stop_after_minutes: 15 });
   // Fact-check model — ONLINE, OpenAI-compatible; powers the per-message
   // "fact check" button only. Never used for chat routing.
   let llmFactcheck = $state<LlmSettings>({
@@ -467,6 +483,7 @@
       ['balanced', cfg.llm_balanced],
       ['deep', cfg.llm_deep],
       ['online', cfg.llm_online],
+      ['research', cfg.llm_research ?? { provider: '', base_url: '', api_key: null, model: '', enabled: false }],
       ['factcheck', cfg.llm_factcheck],
     ];
     for (const [slug, llmCfg] of slots) {
@@ -542,6 +559,8 @@
       // the header on "Back to chat" and navigating away discarded the
       // API key the user had just typed.
       llmOnline,
+      llmResearch,
+      researchTiming,
       llmFactcheck,
       overlay,
       theme,
@@ -593,6 +612,12 @@
         // own instructions would be marked dead and `/online` would
         // silently reroute to fast.
         llmOnline = { ...app.config.llm_online };
+      }
+      if (app.config.llm_research?.base_url?.trim()) {
+        llmResearch = { ...app.config.llm_research };
+      }
+      if (app.config.research) {
+        researchTiming = { ...app.config.research };
       }
       if (app.config.llm_factcheck) {
         llmFactcheck = { ...app.config.llm_factcheck };
@@ -801,6 +826,16 @@
           ...llmOnline,
           enabled: !!llmOnline.base_url.trim() && !!llmOnline.model.trim() && llmOnline.enabled,
         });
+        await api.setLlmResearchSettings(
+          {
+            ...llmResearch,
+            enabled: !!llmResearch.base_url.trim() && !!llmResearch.model.trim() && llmResearch.enabled,
+          },
+          {
+            expected_minutes: Math.max(1, Math.round(Number(researchTiming.expected_minutes) || 5)),
+            stop_after_minutes: Math.max(1, Math.round(Number(researchTiming.stop_after_minutes) || 15)),
+          }
+        );
         await api.setLlmFactcheckSettings({
           ...llmFactcheck,
           enabled:
@@ -1243,7 +1278,7 @@
     {#snippet modelCard(
       title: string,
       subtitle: string,
-      slug: 'fast' | 'deep' | 'balanced' | 'online' | 'factcheck',
+      slug: 'fast' | 'deep' | 'balanced' | 'research' | 'online' | 'factcheck',
       get: () => LlmSettings,
       set: (v: LlmSettings) => void
     )}
@@ -1455,6 +1490,35 @@
       () => llmBalanced,
       (v) => (llmBalanced = v)
     )}
+
+    {@render modelCard(
+      'Research model (optional)',
+      'For longer, more thorough answers that can take minutes \u2014 it thinks first and often searches the web. Reachable as `/research` in chat and in the model picker, which tells people how long it can take. Only ever used when someone picks it: auto never chooses it, no other model hands over to it, and Telegram does not offer it. Leave Base URL empty to disable.',
+      'research',
+      () => llmResearch,
+      (v) => (llmResearch = v)
+    )}
+    {#if llmResearch.base_url.trim()}
+      <div class="kin-card space-y-3">
+        <h2 class="font-semibold text-lg">Research timing</h2>
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span class="text-white/80">Tell people an answer can take up to
+            <span class="text-white/50 text-xs block">Shown when someone picks Research.</span></span>
+          <span class="flex items-center gap-2 shrink-0">
+            <input type="number" min="1" max="60" class="kin-field w-20" bind:value={researchTiming.expected_minutes} aria-label="Minutes a research answer can take" />
+            <span class="text-white/60">minutes</span>
+          </span>
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span class="text-white/80">Stop a research answer after
+            <span class="text-white/50 text-xs block">What it wrote so far is kept, with a note.</span></span>
+          <span class="flex items-center gap-2 shrink-0">
+            <input type="number" min="1" max="120" class="kin-field w-20" bind:value={researchTiming.stop_after_minutes} aria-label="Minutes after which a research answer is stopped" />
+            <span class="text-white/60">minutes</span>
+          </span>
+        </label>
+      </div>
+    {/if}
 
     {@render modelCard(
       'Uncensored model (optional)',

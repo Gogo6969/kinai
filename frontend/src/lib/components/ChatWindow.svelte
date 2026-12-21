@@ -147,6 +147,10 @@
   const SLOT_MENU_TEXT: Record<string, { label: string; hint: string }> = {
     fast: { label: 'fast', hint: 'The everyday model — answers at once.' },
     balanced: { label: 'high', hint: 'Thinks longer before it answers — for questions that need working out.' },
+    research: {
+      label: 'research',
+      hint: 'Longer, more thorough answers \u2014 one can take several minutes. Never picked by auto.',
+    },
     deep: { label: 'uncensored', hint: 'Answers what the other models decline. Slower.' },
     online: {
       label: 'online',
@@ -165,6 +169,7 @@
     auto: '🔀',
     fast: '⚡',
     balanced: '🧠',
+    research: '🔬',
     deep: '🔓',
     online: '☁️',
   };
@@ -172,6 +177,7 @@
     auto: 'Picks fast or high for each message',
     fast: 'Quick responses',
     balanced: 'Thinks longer',
+    research: 'Thorough \u2014 can take minutes',
     deep: 'Answers what others won\u2019t',
     online: 'Leaves the house',
   };
@@ -198,6 +204,7 @@
       : [
           { slug: 'fast', llm: cfg?.llm },
           { slug: 'balanced', llm: cfg?.llm_balanced },
+          { slug: 'research', llm: cfg?.llm_research },
           { slug: 'deep', llm: cfg?.llm_deep },
           { slug: 'online', llm: cfg?.llm_online },
         ]
@@ -262,6 +269,7 @@
       : [
           { slug: 'fast', llm: cfg?.llm },
           { slug: 'balanced', llm: cfg?.llm_balanced },
+          { slug: 'research', llm: cfg?.llm_research },
           { slug: 'deep', llm: cfg?.llm_deep },
           { slug: 'online', llm: cfg?.llm_online },
         ]
@@ -509,8 +517,23 @@
           ? app.config?.llm_deep?.model
           : slot === 'online'
             ? app.config?.llm_online?.model
-            : undefined;
+            : slot === 'research'
+              ? app.config?.llm_research?.model
+              : undefined;
   const pendingSlot = $derived(slotFromCommand(input));
+  /** What the dots say while a research answer is on its way: it can
+   *  take minutes, often with nothing to show for the first one. A host
+   *  knows its own limit; a family device says it without a number. */
+  /** The picker's line for research: how long it can take, with the
+   *  host's own number where this install knows it. */
+  const researchBlurb = $derived.by(() => {
+    const n = app.config?.mode === 'client' ? undefined : app.config?.research?.expected_minutes;
+    return n ? `Thorough \u2014 up to ${n} min` : SLOT_BLURB.research;
+  });
+  const researchWaitLabel = $derived.by(() => {
+    const n = app.config?.mode === 'client' ? undefined : app.config?.research?.expected_minutes;
+    return n ? `Researching \u2014 this can take up to ${n} minute${n === 1 ? '' : 's'}` : 'Researching \u2014 this can take several minutes';
+  });
   const activeModel = $derived.by(() => {
     const resolved = resolveActiveSlot(
       messages,
@@ -833,7 +856,7 @@
                    The last tool's status line ("Reading the document…")
                    beats a bare "Thinking…" during a 30s research turn;
                    falls back to the default when no tool has run. -->
-              <ThinkingDots size="md" label={lastToolNote(id)} />
+              <ThinkingDots size="md" label={lastToolNote(id) ?? (activeModel.slot === 'research' ? researchWaitLabel : undefined)} />
             {/if}
           </div>
           <div class="flex gap-2 text-xs text-white/40 px-1.5">
@@ -1080,7 +1103,7 @@
                 <span class="min-w-0 flex-1">
                   <span class="block text-[13px] capitalize leading-5">{slotName(choice.slug)}</span>
                   <span class="block text-[11.5px] text-white/45 truncate">
-                    {offline ? 'Offline — switches by itself' : SLOT_BLURB[choice.slug]}{choice.model ? ` · ${displayModelName(choice.model)}` : ''}
+                    {offline ? 'Offline — switches by itself' : choice.slug === 'research' ? researchBlurb : SLOT_BLURB[choice.slug]}{choice.model ? ` · ${displayModelName(choice.model)}` : ''}
                   </span>
                 </span>
                 {#if active}

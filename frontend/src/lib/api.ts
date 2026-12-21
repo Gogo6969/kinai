@@ -168,6 +168,15 @@ export interface StartupSettings {
   autostart_minimized: boolean;
 }
 
+/** Timing of research answers (0.2.170). */
+export interface ResearchSettings {
+  /** "An answer can take up to N minutes" — shown when Research is picked. */
+  expected_minutes: number;
+  /** A research answer still running after this many minutes is stopped;
+   *  what it wrote is kept, with a note. */
+  stop_after_minutes: number;
+}
+
 export interface AppConfig {
   mode: Mode;
   theme: Theme;
@@ -185,6 +194,12 @@ export interface AppConfig {
    *  `/online <prompt>`. Absent from the composer's picker until the
    *  host owner configures it, and never an automatic failover target. */
   llm_online: LlmSettings;
+  /** Optional RESEARCH slot (0.2.170) — long, thorough answers that can
+   *  take minutes. Manual only: never picked by auto, never a failover
+   *  target, and not offered in Telegram. Older hosts don't send it. */
+  llm_research?: LlmSettings;
+  /** How long a research answer may take. */
+  research?: ResearchSettings;
   /** ONLINE fact-check model (per-message button; not a chat slot). */
   llm_factcheck: LlmSettings;
   host: HostSettings;
@@ -494,6 +509,8 @@ export const api = {
     invoke<AppConfig>('set_llm_balanced_settings', { llm }),
   setLlmOnlineSettings: (llm: LlmSettings) =>
     invoke<AppConfig>('set_llm_online_settings', { llm }),
+  setLlmResearchSettings: (llm: LlmSettings, research?: ResearchSettings) =>
+    invoke<AppConfig>('set_llm_research_settings', { llm, research: research ?? null }),
   setLlmFactcheckSettings: (llm: LlmSettings) =>
     invoke<AppConfig>('set_llm_factcheck_settings', { llm }),
   /** Markdown fact-check report for one assistant message (throws with a

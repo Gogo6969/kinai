@@ -306,6 +306,52 @@ pub struct VisionEndpoint {
 /// The user disables vision entirely by setting `enabled = false`, in
 /// which case image messages return a friendly "no vision endpoint
 /// configured" error instead of silently dropping the image.
+/// How long a research answer may take (0.2.170).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ResearchSettings {
+    /// "An answer can take up to N minutes" — what someone is told when
+    /// they pick the research model. Only words: nothing is cut at this
+    /// point.
+    #[serde(default = "ResearchSettings::default_expected_minutes")]
+    pub expected_minutes: u32,
+    /// The hard stop: a research answer still running after this many
+    /// minutes is stopped, and what it wrote so far is kept with a note.
+    #[serde(default = "ResearchSettings::default_stop_after_minutes")]
+    pub stop_after_minutes: u32,
+}
+
+impl ResearchSettings {
+    fn default_expected_minutes() -> u32 {
+        5
+    }
+    fn default_stop_after_minutes() -> u32 {
+        15
+    }
+    /// The hard stop as a duration, never shorter than the time people
+    /// were told to expect (a config saying "expect 20, stop at 15" would
+    /// otherwise cut answers people were told to wait for) and never
+    /// below one minute.
+    pub fn stop_after(&self) -> std::time::Duration {
+        let minutes = self.stop_after_minutes.max(self.expected_minutes).max(1);
+        std::time::Duration::from_secs(u64::from(minutes) * 60)
+    }
+    /// How long a research answer may stay silent before its server
+    /// counts as dead: 10 minutes, or the hard stop when that is shorter.
+    /// A research model can think for minutes before anything streams.
+    pub fn stream_idle(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(600).min(self.stop_after())
+    }
+}
+
+impl Default for ResearchSettings {
+    fn default() -> Self {
+        Self {
+            expected_minutes: Self::default_expected_minutes(),
+            stop_after_minutes: Self::default_stop_after_minutes(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VisionSettings {
     #[serde(default)]
@@ -491,6 +537,21 @@ pub struct AppConfig {
     /// picking it in the composer.
     #[serde(default = "LlmSettings::default_empty")]
     pub llm_online: LlmSettings,
+    /// Optional RESEARCH slot (0.2.170) — a model set up for long,
+    /// thorough answers that may think for minutes first, addressed via
+    /// `/research` or the composer's picker. Disabled + empty by default.
+    ///
+    /// Manual only: auto never picks it (`crate::auto` chooses between
+    /// fast and balanced) and it is not in `slash::FAILOVER_SLOTS`, so no
+    /// other slot's outage ever lands a message here. Not offered in
+    /// Telegram either: one research answer would hold up that chat for
+    /// minutes (see `telegram::router`). Timing limits live in `research`.
+    #[serde(default = "LlmSettings::default_empty")]
+    pub llm_research: LlmSettings,
+    /// Timing of research answers: what people are told to expect, and
+    /// when an answer is stopped.
+    #[serde(default)]
+    pub research: ResearchSettings,
     /// Fourth, ONLINE model used ONLY by the per-message "fact check"
     /// button (never part of /fast /balanced /deep routing or failover).
     /// OpenAI-compatible API — DeepSeek, OpenAI, Groq, etc. The button
@@ -554,6 +615,8 @@ impl Default for AppConfig {
             llm_deep: LlmSettings::default_empty(),
             llm_balanced: LlmSettings::default_empty(),
             llm_online: LlmSettings::default_empty(),
+            llm_research: LlmSettings::default_empty(),
+            research: ResearchSettings::default(),
             llm_factcheck: LlmSettings::default_empty(),
             host: HostSettings::default(),
             client: ClientSettings::default(),
