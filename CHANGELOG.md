@@ -5,6 +5,19 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.171] — 2026-12-21
+
+### Fixed
+
+- **An alarm is now the reminder in front.** When several reminders were
+  waiting and one of them was an alarm (a sound, the blinking red frame,
+  or both), the popup could be showing a different one, and the alarm
+  kept going until you had paged through the others to reach it. Alarm
+  reminders now come before the quiet ones, and the popup turns to an
+  alarm the moment it goes off. For half a second after it turns, the
+  buttons do nothing, so a click meant for the reminder that was there
+  cannot answer the alarm by accident.
+
 ## [0.2.170] — 2026-12-21
 
 ### Added
