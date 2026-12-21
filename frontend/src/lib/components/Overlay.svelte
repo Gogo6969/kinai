@@ -13,7 +13,8 @@
   import ThinkingDots from './ThinkingDots.svelte';
   import ThinkingPanel from './ThinkingPanel.svelte';
   import ToolPill from './ToolPill.svelte';
-  import { Download, X, Square } from '@lucide/svelte';
+  import { Download, X, Square, ZoomIn } from '@lucide/svelte';
+  import ImagePreview from './ImagePreview.svelte';
 
   let input = $state('');
   let busy = $state(false);
@@ -30,6 +31,17 @@
    *  have it ride along with the prompt, same as in the main window. */
   let pendingAttachments = $state<Attachment[]>([]);
   let attachmentError = $state('');
+  // The pictures among them, and which one is open large inside the
+  // overlay (2026-12-20: check it is the right screenshot before sending).
+  const pendingImages = $derived(
+    pendingAttachments.filter((a) => a.kind === 'image' && !!a.data_url)
+  );
+  let previewIndex = $state<number | null>(null);
+  $effect(() => {
+    if (previewIndex !== null && previewIndex >= pendingImages.length) {
+      previewIndex = pendingImages.length ? pendingImages.length - 1 : null;
+    }
+  });
   // Quick-chat send queue + ↑/↓ prompt recall, mirroring the main window so
   // a follow-up typed mid-answer isn't silently dropped and earlier prompts
   // can be recalled. The overlay is its own window with its own state, so
@@ -124,6 +136,8 @@
     // adds a thumbnail row beneath the input that the window needs
     // to fit, otherwise the preview is clipped.
     void pendingAttachments.length;
+    // …and when a picture is opened large or closed again.
+    void previewIndex;
     // …and when the update pill shows/hides.
     void updateInfo;
     void updateInstalling;
@@ -555,11 +569,28 @@
         {#each pendingAttachments as att, idx}
           <div class="relative group">
             {#if att.kind === 'image' && att.data_url}
-              <img
-                src={att.data_url}
-                alt={att.name ?? 'pasted image'}
-                class="h-12 w-12 rounded-md object-cover border border-white/10"
-              />
+              <button
+                type="button"
+                class="relative block rounded-md overflow-hidden border border-white/10 cursor-zoom-in group/thumb"
+                onclick={() => (previewIndex = pendingImages.indexOf(att))}
+                title="Look at this picture larger"
+                aria-label={`Look at ${att.name ?? 'the pasted picture'} larger`}
+              >
+                <img src={att.data_url} alt="" class="h-12 w-12 object-cover" />
+                <span
+                  class="absolute inset-0 grid place-items-center bg-black/55 text-white
+                         opacity-0 group-hover/thumb:opacity-100 transition-opacity"
+                >
+                  <ZoomIn size={16} />
+                </span>
+                <span
+                  class="absolute right-0 bottom-0 w-4 h-4 grid place-items-center
+                         rounded-tl bg-black/70 text-white group-hover/thumb:opacity-0"
+                  aria-hidden="true"
+                >
+                  <ZoomIn size={10} />
+                </span>
+              </button>
             {:else}
               <div class="h-12 px-2 flex items-center rounded-md bg-white/5 border border-white/10 text-xs text-white/70 max-w-[160px] truncate">
                 {att.name ?? 'file'}
@@ -579,6 +610,22 @@
           <span class="text-xs text-red-300/80">{attachmentError}</span>
         {/if}
       </div>
+    {/if}
+    {#if previewIndex !== null && pendingImages.length > 0}
+      <ImagePreview
+        inline
+        images={pendingImages}
+        index={previewIndex}
+        onindex={(i) => (previewIndex = i)}
+        onclose={() => {
+          previewIndex = null;
+          inputEl?.focus();
+        }}
+        onremove={(a) => {
+          pendingAttachments = pendingAttachments.filter((x) => x !== a);
+          if (pendingImages.length === 0) inputEl?.focus();
+        }}
+      />
     {/if}
     {#if tools.length}
       <div class="px-5 pb-2 flex flex-wrap gap-2">

@@ -26,7 +26,8 @@
   import { resolveActiveSlot, slotFromCommand, slotName, slotCommand, type SlotSlug } from '$lib/activeModel';
   import { THIS_COMPUTER, isMac, MODIFIERS } from '$lib/platform';
   import { displayModelName } from '$lib/modelName';
-  import { Send, Square, Paperclip, X, FileText, Image as ImageIcon, Check, ChevronUp } from '@lucide/svelte';
+  import { Send, Square, Paperclip, X, FileText, Image as ImageIcon, Check, ChevronUp, ZoomIn } from '@lucide/svelte';
+  import ImagePreview from './ImagePreview.svelte';
 
 
   /** The overlay hotkey as the user's keyboard prints it, derived from
@@ -65,6 +66,19 @@
   let inputEl: HTMLTextAreaElement | undefined = $state();
   let fileInputEl: HTMLInputElement | undefined = $state();
   let pendingAttachments = $state<Attachment[]>([]);
+  // The pictures among them, and which one is open large (2026-12-20: a
+  // 28 px thumbnail cannot tell you whether you pasted the right one).
+  const pendingImages = $derived(
+    pendingAttachments.filter((a) => a.kind === 'image' && !!a.data_url)
+  );
+  let previewIndex = $state<number | null>(null);
+  // Sending, removing or clearing the pictures closes the preview, so the
+  // next paste never pops a stale one open.
+  $effect(() => {
+    if (previewIndex !== null && previewIndex >= pendingImages.length) {
+      previewIndex = pendingImages.length ? pendingImages.length - 1 : null;
+    }
+  });
   let dragging = $state(false);
   let attachmentError = $state('');
   // ↑/↓ prompt recall. The rules live in $lib/promptRecall; the prompt being
@@ -923,11 +937,28 @@
                    rounded-lg pl-2 pr-1 py-1 text-xs text-white/80 max-w-[200px]"
           >
             {#if att.kind === 'image' && att.data_url}
-              <img
-                src={att.data_url}
-                alt={att.name ?? 'image'}
-                class="w-7 h-7 rounded object-cover flex-shrink-0"
-              />
+              <button
+                type="button"
+                class="relative flex-shrink-0 rounded overflow-hidden cursor-zoom-in group/thumb"
+                onclick={() => (previewIndex = pendingImages.indexOf(att))}
+                title="Look at this picture larger"
+                aria-label={`Look at ${att.name ?? 'the picture'} larger`}
+              >
+                <img src={att.data_url} alt="" class="w-9 h-9 object-cover" />
+                <span
+                  class="absolute inset-0 grid place-items-center bg-black/55 text-white
+                         opacity-0 group-hover/thumb:opacity-100 transition-opacity"
+                >
+                  <ZoomIn size={14} />
+                </span>
+                <span
+                  class="absolute right-0 bottom-0 w-3.5 h-3.5 grid place-items-center
+                         rounded-tl bg-black/70 text-white group-hover/thumb:opacity-0"
+                  aria-hidden="true"
+                >
+                  <ZoomIn size={9} />
+                </span>
+              </button>
             {:else}
               <FileText size={14} class="text-teal-300 flex-shrink-0" />
             {/if}
@@ -1172,4 +1203,19 @@
       {/if}
     </div>
   </form>
+  {#if previewIndex !== null && pendingImages.length > 0}
+    <ImagePreview
+      images={pendingImages}
+      index={previewIndex}
+      onindex={(i) => (previewIndex = i)}
+      onclose={() => {
+        previewIndex = null;
+        inputEl?.focus();
+      }}
+      onremove={(a) => {
+        pendingAttachments = pendingAttachments.filter((x) => x !== a);
+        if (pendingImages.length === 0) inputEl?.focus();
+      }}
+    />
+  {/if}
 </section>
