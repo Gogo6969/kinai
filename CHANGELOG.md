@@ -5,6 +5,27 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.170] — 2026-12-21
+
+### Added
+
+- **Research mode, for longer and more thorough answers.** Pick
+  **Research** in the model picker (or type `/research`) when a question
+  deserves a complete answer more than a quick one. It thinks first and
+  often searches the web, so an answer can take a few minutes; picking it
+  says how long (5 minutes by default, set in Settings → Research timing),
+  and while you wait the dots say "Researching". An answer still running
+  after 15 minutes is stopped, and what it wrote so far is kept.
+  - Research is only used when you pick it: **auto** never chooses it,
+    and no other model hands over to it.
+  - If its server is down, the backup model answers, and says the answer
+    will be shorter than a research answer.
+  - It works in the KinAI app, on the host and on family devices, but not
+    in Telegram: a Telegram chat answers one message at a time, so a
+    research answer would hold up everything sent after it. Asking for it
+    there gets an answer from the high model, with a note.
+  - Set it up in Settings → Models → Research model.
+
 ## [0.2.169] — 2026-12-20
 
 ### Added
