@@ -438,16 +438,25 @@ where
     }
 }
 
+/// A count of minutes in words that agree: "1 minute", "5 minutes".
+/// Never less than one, as the limits themselves are.
+pub(crate) fn minutes_phrase(n: u64) -> String {
+    let n = n.max(1);
+    let unit = if n == 1 { "minute" } else { "minutes" };
+    format!("{n} {unit}")
+}
+
 /// The line that ends a research answer stopped at its time limit.
 pub(crate) fn research_time_limit_note(minutes: u64, had_text: bool) -> String {
+    let after = minutes_phrase(minutes);
     if had_text {
         format!(
-            "\n\n⏱️ _Research stopped here after {minutes} minutes — the time limit for one research \
+            "\n\n⏱️ _Research stopped here after {after} — the time limit for one research \
 answer. A narrower question usually finishes sooner._"
         )
     } else {
         format!(
-            "\n\n⏱️ _Research stopped after {minutes} minutes without finishing an answer — the time \
+            "\n\n⏱️ _Research stopped after {after} without finishing an answer — the time \
 limit for one research answer. A narrower question usually finishes sooner._"
         )
     }
@@ -989,10 +998,9 @@ pub(crate) fn display_model_name(model: &str) -> String {
 
 /// What a bare `/research` in Telegram answers: Research is not run there.
 pub fn research_not_in_telegram(cfg: &AppConfig) -> String {
-    let n = cfg.research.expected_minutes.max(1);
-    let unit = if n == 1 { "minute" } else { "minutes" };
+    let up_to = minutes_phrase(cfg.research.expected_minutes.into());
     format!(
-        "🔬 Research only works in the KinAI app. A research answer can take up to {n} {unit}, \
+        "🔬 Research only works in the KinAI app. A research answer can take up to {up_to}, \
 and a Telegram chat answers one message at a time, so everything you sent after it would \
 wait. For a thorough answer here, use /high."
     )
@@ -1024,11 +1032,10 @@ The {name} model answered instead, and this chat now stays on {name}._\n\n"
 /// What someone is told when they switch to research: that it takes its
 /// time, and how long. The number is `research.expected_minutes`.
 pub fn research_notice(cfg: &AppConfig) -> String {
-    let n = cfg.research.expected_minutes.max(1);
-    let unit = if n == 1 { "minute" } else { "minutes" };
+    let up_to = minutes_phrase(cfg.research.expected_minutes.into());
     format!(
         "\n\n🔬 **Research takes its time.** Answers are longer and more thorough — it thinks \
-first, and often searches the web. One answer can take up to {n} {unit}, and the first words \
+first, and often searches the web. One answer can take up to {up_to}, and the first words \
 may only appear after a minute or more. Auto never picks Research."
     )
 }
@@ -1367,8 +1374,8 @@ pub fn help_markdown(cfg: &AppConfig) -> String {
                 "fast" => format!("`/fast` — the everyday model (`{m}`), answers instantly\n"),
                 "balanced" => format!("`/high` — thinks longer before it answers (`{m}`): for questions that need working out\n"),
                 "research" => format!(
-                    "`/research` — longer, more thorough answers (`{m}`); one can take up to {} minutes. Never picked by auto\n",
-                    cfg.research.expected_minutes
+                    "`/research` — longer, more thorough answers (`{m}`); one can take up to {}. Never picked by auto\n",
+                    minutes_phrase(cfg.research.expected_minutes.into())
                 ),
                 "online" => format!("`/online` — an online model (`{m}`) on someone else's servers: use it when the question needs more than the models at home can give. What you type goes over the internet\n"),
                 _ => format!("`/uncensored` — the uncensored model (`{m}`): answers what the others decline, slower\n"),
@@ -2107,6 +2114,29 @@ mod routing_tests {
         // A config without the section, or with half of it, gets the defaults.
         let parsed: crate::config::ResearchSettings = toml::from_str("stop_after_minutes = 30").unwrap();
         assert_eq!((parsed.expected_minutes, parsed.stop_after_minutes), (5, 30));
+    }
+
+    /// One minute is "1 minute", wherever a number of minutes is said.
+    #[test]
+    fn a_single_minute_is_never_called_minutes() {
+        assert_eq!(minutes_phrase(1), "1 minute");
+        assert_eq!(minutes_phrase(0), "1 minute", "a limit is never below one minute");
+        assert_eq!(minutes_phrase(2), "2 minutes");
+        assert_eq!(minutes_phrase(15), "15 minutes");
+        for had_text in [true, false] {
+            let one = research_time_limit_note(1, had_text);
+            assert!(one.contains("after 1 minute "), "{one}");
+            assert!(!one.contains("1 minutes"), "{one}");
+            assert!(research_time_limit_note(15, had_text).contains("after 15 minutes "));
+        }
+        let mut cfg = cfg_with_research();
+        assert!(help_markdown(&cfg).contains("up to 5 minutes. Never"));
+        for n in [0, 1] {
+            cfg.research.expected_minutes = n;
+            assert!(help_markdown(&cfg).contains("up to 1 minute. Never"), "{}", help_markdown(&cfg));
+            assert!(research_notice(&cfg).contains("up to 1 minute,"));
+            assert!(research_not_in_telegram(&cfg).contains("up to 1 minute,"));
+        }
     }
 
     #[test]
