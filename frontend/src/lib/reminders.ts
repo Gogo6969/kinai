@@ -193,3 +193,16 @@ export function alarmWish(due: { alarm?: string }[]): string {
   }
   return (frame ? 'f' : '') + (sound ? 's' : '');
 }
+
+/** Whether a reminder is an alarm: a blinking frame, a sound, or both. */
+export function isAlarm(r: { alarm?: string | null }): boolean {
+  return r.alarm === 'frame' || r.alarm === 'sound' || r.alarm === 'both';
+}
+
+/** The order the popup shows waiting reminders in: alarms first, then the
+ *  quiet ones, each group in the order it came due. Something that rings
+ *  or blinks until it is answered has to be the card in front — behind
+ *  two quiet reminders it could only be silenced by paging to it. */
+export function alarmFirst<T extends { alarm?: string | null }>(due: T[]): T[] {
+  return [...due.filter(isAlarm), ...due.filter((r) => !isAlarm(r))];
+}

@@ -19,8 +19,13 @@
    * must not silently discard something the member asked to be told
    * about. Clicking the backdrop does nothing for the same reason. Left
    * and Right move between cards without deciding anything.
+   *
+   * Alarm reminders (a sound and/or the blinking red frame) are shown in
+   * front of the quiet ones, and the popup turns to one the moment it goes
+   * off: an alarm rings until it is answered, so it must never sit behind
+   * cards that have to be paged through first.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     BellRing,
     Check,
@@ -34,7 +39,7 @@
   import { goto } from '$app/navigation';
   import { app } from '$lib/stores/app.svelte';
   import { api } from '$lib/api';
-  import { alarmWish } from '$lib/reminders';
+  import { alarmFirst, alarmWish, isAlarm } from '$lib/reminders';
   import AlarmSwitch from './AlarmSwitch.svelte';
   import {
     dayLabel,
@@ -52,11 +57,56 @@
    *  the one that shifted into its place is next; handle the last and you
    *  step back; a reminder firing while the popup is open changes only
    *  the count. An id would have to answer "and if that id is gone?"
-   *  every time. */
+   *  every time.
+   *
+   *  The one thing that does reorder the cards is an alarm (see `queue`),
+   *  and the effect below keeps the position right through that. */
   let index = $state(0);
-  const total = $derived(app.dueReminders.length);
+  /** The cards in the order they are shown: alarms first. */
+  const queue = $derived(alarmFirst(app.dueReminders));
+  const total = $derived(queue.length);
   const pos = $derived(total === 0 ? 0 : Math.min(index, total - 1));
-  const current = $derived(app.dueReminders[pos] ?? null);
+  const current = $derived(queue[pos] ?? null);
+
+  /** Which card is on screen and which alarms were ringing at the last
+   *  look — plain variables, read only by the effect below. */
+  let shownId: string | null = null;
+  let ringing = new Set<string>();
+  /** True for half a second after the popup turned to an alarm by itself:
+   *  a click already on its way to the card that was there must not land
+   *  on the alarm's Done instead. */
+  let settling = $state(false);
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const ids = queue.map((r) => r.id);
+    const alarms = queue.filter(isAlarm).map((r) => r.id);
+    untrack(() => {
+      const fresh = alarms.find((id) => !ringing.has(id));
+      ringing = new Set(alarms);
+      const at = shownId === null ? -1 : ids.indexOf(shownId);
+      const onAlarm = at >= 0 && alarms.includes(shownId as string);
+      let to: number;
+      if (fresh !== undefined && !onAlarm) {
+        // An alarm went off (or was switched on from somewhere else) while
+        // a quiet card was showing: turn to it.
+        to = ids.indexOf(fresh);
+        if (shownId !== null && ids[to] !== shownId) {
+          settling = true;
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => (settling = false), 500);
+        }
+      } else if (at >= 0) {
+        // Same card, possibly at a new place: its own alarm was switched
+        // on or off, or an alarm lined up in front of it.
+        to = at;
+      } else {
+        // The card is gone (answered); the one that closed up takes over.
+        to = Math.max(0, Math.min(index, ids.length - 1));
+      }
+      if (index !== to) index = to;
+      shownId = ids[to] ?? null;
+    });
+  });
   // Fold the clamp back, or a reminder arriving after the member handled
   // the last card would jump them forward to it.
   $effect(() => {
@@ -195,7 +245,7 @@
 
   async function act(action: 'ack' | 'snooze' | 'stop', minutes?: number) {
     const r = current;
-    if (!r || busy) return;
+    if (!r || busy || settling) return;
     busy = true;
     try {
       await app.reminderAction(r.id, action, minutes);
@@ -218,6 +268,7 @@
   function go(to: number) {
     if (busy) return;
     index = Math.max(0, Math.min(to, total - 1));
+    shownId = queue[index]?.id ?? null;
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -258,7 +309,8 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="reminder-title"
-      class="kin-card kin-reminder-card max-w-md w-full !p-0 cursor-default text-left"
+      class="kin-card kin-reminder-card max-w-md w-full !p-0 cursor-default text-left
+             {settling ? 'pointer-events-none' : ''}"
       tabindex="-1"
     >
       <header class="px-5 pt-4 pb-0">
