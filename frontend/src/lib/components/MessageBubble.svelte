@@ -5,6 +5,7 @@
   import { slotName } from '$lib/activeModel';
   import { invoke } from '@tauri-apps/api/core';
   import { Check, Copy, FileText, Search, RefreshCw, Pencil, Trash2, Volume2, Square, ShieldCheck, Loader2, Flag } from '@lucide/svelte';
+  import ImagePreview from './ImagePreview.svelte';
 
   let {
     message,
@@ -278,6 +279,11 @@
 
   const html = $derived(renderMarkdown(message.content));
   const attachments = $derived<Attachment[]>(message.attachments ?? []);
+  // Pictures already sent in this message open large too (2026-12-20,
+  // after the composer got its preview): the bubble shows them at most
+  // 192 px tall. No Remove here — the message has gone.
+  const sentImages = $derived(attachments.filter((a) => a.kind === 'image' && !!a.data_url));
+  let sentPreview = $state<number | null>(null);
   const time = $derived(
     message.created_at
       ? new Date(message.created_at).toLocaleTimeString([], {
@@ -344,11 +350,19 @@
       <div class="flex flex-wrap gap-2 mb-2 -mx-1">
         {#each attachments as att}
           {#if att.kind === 'image' && att.data_url}
-            <img
-              src={att.data_url}
-              alt={att.name ?? 'image'}
-              class="max-h-48 rounded-lg border border-black/10 object-contain"
-            />
+            <button
+              type="button"
+              class="block rounded-lg cursor-zoom-in"
+              onclick={() => (sentPreview = sentImages.findIndex((x) => x.data_url === att.data_url))}
+              title="Look at this picture larger"
+              aria-label={`Look at ${att.name ?? 'the picture'} larger`}
+            >
+              <img
+                src={att.data_url}
+                alt={att.name ?? 'image'}
+                class="max-h-48 rounded-lg border border-black/10 object-contain"
+              />
+            </button>
           {:else}
             <div
               class="flex items-center gap-2 bg-black/10 {isUser
@@ -659,5 +673,13 @@
         {@html renderMarkdown(factCheck.report)}
       {/if}
     </div>
+  {/if}
+  {#if sentPreview !== null && sentPreview >= 0 && sentImages.length > 0}
+    <ImagePreview
+      images={sentImages}
+      index={Math.min(sentPreview, sentImages.length - 1)}
+      onindex={(i) => (sentPreview = i)}
+      onclose={() => (sentPreview = null)}
+    />
   {/if}
 </div>
