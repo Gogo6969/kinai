@@ -5,6 +5,28 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.172] — 2026-12-22
+
+### Fixed
+
+- **A reply could be nothing but the model's own command text.** Asked
+  to remember something, a model saved it, then asked to save the same
+  thing again and again until it ran out of tries, and its last attempt
+  was shown as the answer: a block of `<｜DSML｜ …>` lines. Two things
+  changed:
+  - The same step is done once per reply. If a model asks again for
+    something that has just succeeded (the same fact, the same search,
+    the same reminder), it is told so and asked for its answer right
+    away. In the reported case that cuts the wait from about 21 seconds
+    to a few, and a repeated "set a reminder" can no longer set two.
+  - Command text is never shown as a reply. It is kept off the screen
+    while the answer arrives and removed from the saved answer. If the
+    model writes nothing else, you get a plain sentence saying what was
+    saved or set.
+- **"1 minute", not "1 minutes".** With the research time limit set to
+  1, the note that ends a stopped answer and the `/help` line said
+  "1 minutes".
+
 ## [0.2.171] — 2026-12-21
 
 ### Fixed
