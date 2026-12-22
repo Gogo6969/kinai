@@ -88,6 +88,22 @@ pub async fn run_pipeline(
     // FIFO, and `buffered` starts futures in call order, so mutators also
     // KEEP the model's call order relative to each other.
     let mutation_gate = Arc::new(tokio::sync::Semaphore::new(1));
+    // Calls that already SUCCEEDED this turn, by tool and arguments. The
+    // identical call is not run a second time (see `repeat_note`): a model
+    // that saved a fact and then asked to save it again, five times over,
+    // cost a family member a 21-second wait and an answer made of raw
+    // tool-call markup (field report 2026-12-22).
+    let mut succeeded_calls: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    // Set when a whole round asked only for calls that had already
+    // succeeded: the model has nothing new to fetch, so it is asked for
+    // its answer at once instead of being given four more rounds to repeat
+    // itself in.
+    let mut repeat_stop = false;
+    // What the memory and reminder tools reported on success. If the model
+    // never writes an answer, this is what the family is shown: the thing
+    // WAS saved or set, and "please ask again" would do it twice.
+    let mut confirmations: Vec<String> = Vec::new();
 
     // An earlier reply in this conversation that denied having web access
     // latches the model into repeating that refusal — measured 0/8 on the
@@ -184,6 +200,7 @@ pub async fn run_pipeline(
         let mut content_buf = String::new();
         let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
         let mut finished = false;
+        let mut gate = SyntaxGate::default();
 
         while let Some(delta) = handle.rx.recv().await {
             if cancel.is_cancelled() {
@@ -217,7 +234,9 @@ pub async fn run_pipeline(
                     }
                     content_buf.push_str(&t);
                     accumulated.lock().await.push_str(&t);
-                    (handlers.on_token)(t);
+                    if let Some(shown) = gate.push(t) {
+                        (handlers.on_token)(shown);
+                    }
                 }
                 ChatDelta::Reasoning(r) => {
                     any_reasoning = true;
@@ -261,6 +280,11 @@ pub async fn run_pipeline(
                     });
                 }
             }
+        }
+        // A round that ended while the gate was still deciding ("<3" and
+        // nothing more) was prose after all.
+        if let Some(shown) = gate.finish() {
+            (handlers.on_token)(shown);
         }
         if !finished {
             break;
@@ -383,15 +407,44 @@ pub async fn run_pipeline(
             /// Ran; `text` is what the model will read (result or failure
             /// note), already emitted to the UI as a Finished event.
             Done { text: String, ok: bool },
+            /// The identical call already succeeded this turn (or is asked
+            /// for twice in this round): not run, nothing shown.
+            Repeat { note: String },
         }
+        // Decided BEFORE anything runs, in the model's call order, so two
+        // identical calls in one round cannot both start.
+        let planned: Vec<(ToolCall, Option<String>)> = {
+            let mut in_this_round = std::collections::HashSet::new();
+            assistant_calls
+                .into_iter()
+                .map(|call| {
+                    let key = call_key(&call.function.name, &call.function.arguments);
+                    let note = match succeeded_calls.get(&key) {
+                        Some(earlier) => Some(repeat_note(&call.function.name, Some(earlier))),
+                        None if !in_this_round.insert(key) => {
+                            Some(repeat_note(&call.function.name, None))
+                        }
+                        None => None,
+                    };
+                    (call, note)
+                })
+                .collect()
+        };
         let executed: Vec<(ToolCall, Outcome)> = {
             use futures_util::stream::{self, StreamExt};
             let runtime_ref = &runtime;
-            stream::iter(assistant_calls.into_iter().map(|call| {
+            stream::iter(planned.into_iter().map(|(call, repeat)| {
                 let on_tool = handlers.on_tool.clone();
                 let dead_tools = dead_tools.clone();
                 let mutation_gate = mutation_gate.clone();
                 async move {
+                    if let Some(note) = repeat {
+                        tracing::info!(
+                            tool = %call.function.name,
+                            "skipping tool: the identical call already succeeded this turn"
+                        );
+                        return (call, Outcome::Repeat { note });
+                    }
                     // Checked at START time, not round-planning time: a
                     // permanent failure in an already-finished call of this
                     // same round shields calls still queued behind the cap.
@@ -541,10 +594,23 @@ Say the lookup failed and offer to try again.",
             .await
         };
 
+        let round_calls = executed.len();
+        let mut round_repeats = 0usize;
         for (call, outcome) in executed {
-            total_tool_invocations += 1;
             let (result, ok) = match outcome {
+                // Not an invocation and not a failure: nothing ran.
+                Outcome::Repeat { note } => {
+                    round_repeats += 1;
+                    tool_tokens_left = tool_tokens_left
+                        .saturating_sub(crate::context::token_guard::count_tokens(&note));
+                    messages.push(ChatMessage::Tool {
+                        content: note,
+                        tool_call_id: call.id,
+                    });
+                    continue;
+                }
                 Outcome::Skipped { note } => {
+                    total_tool_invocations += 1;
                     total_tool_failures += 1;
                     messages.push(ChatMessage::Tool {
                         content: note,
@@ -552,10 +618,21 @@ Say the lookup failed and offer to try again.",
                     });
                     continue;
                 }
-                Outcome::Done { text, ok } => (text, ok),
+                Outcome::Done { text, ok } => {
+                    total_tool_invocations += 1;
+                    (text, ok)
+                }
             };
             if !ok {
                 total_tool_failures += 1;
+            } else {
+                succeeded_calls.insert(
+                    call_key(&call.function.name, &call.function.arguments),
+                    result.clone(),
+                );
+                if is_confirming_tool(&call.function.name) && !confirmations.contains(&result) {
+                    confirmations.push(result.clone());
+                }
             }
             // Calls that were already in flight when a peer's PERMANENT
             // failure landed couldn't be shielded by the dead set — they
@@ -628,6 +705,10 @@ actually asked.)\n<<<FETCHED PAGE>>>\n{result}\n<<<END FETCHED PAGE>>>"
                 tool_call_id: call.id,
             });
         }
+        if round_calls > 0 && round_repeats == round_calls {
+            repeat_stop = true;
+            break;
+        }
     }
 
     // If MAX_ROUNDS exhausted but the model kept calling tools and never
@@ -640,11 +721,20 @@ actually asked.)\n<<<FETCHED PAGE>>>\n{result}\n<<<END FETCHED PAGE>>>"
     if total_tool_invocations > 0
         && (accumulated.lock().await.trim().is_empty() || narration_only)
     {
-        tracing::info!(
-            narration_only,
-            "tool loop exhausted ({} invocations); forcing a no-tools synthesis round",
-            total_tool_invocations
-        );
+        if repeat_stop {
+            tracing::info!(
+                narration_only,
+                "model repeated a tool call that had already succeeded ({} invocations); \
+asking for the answer without tools",
+                total_tool_invocations
+            );
+        } else {
+            tracing::info!(
+                narration_only,
+                "tool loop exhausted ({} invocations); forcing a no-tools synthesis round",
+                total_tool_invocations
+            );
+        }
         let synthesis_note = if narration_only {
             // The model spent every round narrating its search ("let me
             // look deeper…") without ever concluding — the family saw a
@@ -656,6 +746,8 @@ conclusion using only the results already gathered — do not restart it and do 
 anything already written. If it already states the final answer, add at most one short \
 closing sentence. If the results did not settle the question, say exactly that instead \
 of promising more searching. Do not write tool-call syntax."
+        } else if repeat_stop {
+            REPEAT_STOP_NOTE
         } else if total_tool_failures >= total_tool_invocations {
             // EVERY tool call failed — there are no results to cite. The old
             // text claimed the model had "gathered enough information", which
@@ -681,6 +773,10 @@ contained no information — do not fabricate what they were meant to provide."
             image_data_urls: vec![],
         });
         let mut handle = llm.stream(&messages, &[], max_tokens, cancel.clone()).await?;
+        // With the tool list empty the server no longer turns a tool call
+        // into a tool call: a model that tries one anyway sends its markup
+        // as plain text. The gate keeps that off the screen.
+        let mut gate = SyntaxGate::default();
         while let Some(delta) = handle.rx.recv().await {
             if cancel.is_cancelled() {
                 break;
@@ -688,7 +784,9 @@ contained no information — do not fabricate what they were meant to provide."
             match delta {
                 ChatDelta::Token(t) => {
                     accumulated.lock().await.push_str(&t);
-                    (handlers.on_token)(t);
+                    if let Some(shown) = gate.push(t) {
+                        (handlers.on_token)(shown);
+                    }
                 }
                 ChatDelta::Reasoning(r) => {
                     (handlers.on_reasoning)(r);
@@ -696,6 +794,9 @@ contained no information — do not fabricate what they were meant to provide."
                 ChatDelta::Done { .. } | ChatDelta::Error(_) => break,
                 _ => {}
             }
+        }
+        if let Some(shown) = gate.finish() {
+            (handlers.on_token)(shown);
         }
     }
 
@@ -720,7 +821,17 @@ contained no information — do not fabricate what they were meant to provide."
             }
         };
     }
-    if final_content.trim().is_empty() {
+    if final_content.trim().is_empty() && !confirmations.is_empty() {
+        // The model never wrote its answer, but what it was asked to save
+        // or set IS done. Say that, in the tool's own words — not "please
+        // ask again", which would do it a second time.
+        tracing::info!(
+            confirmations = confirmations.len(),
+            "no written answer; replying with what the tools confirmed"
+        );
+        final_content = confirmations.join("\n\n");
+        (handlers.on_token)(final_content.clone());
+    } else if final_content.trim().is_empty() {
         let note = if syntax_only {
             TOOL_SYNTAX_NOTE
         } else {
@@ -808,10 +919,98 @@ fn search_found_something(result: &str) -> bool {
         .is_some_and(|l| !l.trim().starts_with("No results"))
 }
 
+/// One call, for telling "the same call again" from a new one: the tool
+/// plus its arguments, with the JSON re-serialized so spacing and key
+/// order do not make two identical calls look different.
+fn call_key(name: &str, arguments: &str) -> String {
+    let args = serde_json::from_str::<serde_json::Value>(arguments)
+        .map(|v| v.to_string())
+        .unwrap_or_else(|_| arguments.trim().to_string());
+    format!("{name}\u{1f}{args}")
+}
+
+/// What the model reads in place of a result when it asks for a call that
+/// already succeeded in this reply. `earlier` is that call's result; a
+/// short one is repeated, a long one (a search, a page) is already above.
+fn repeat_note(tool: &str, earlier: Option<&str>) -> String {
+    let result = match earlier {
+        Some(r) if r.chars().count() <= 300 => format!(" Its result was: {r}"),
+        Some(_) => " Its result is above.".to_string(),
+        None => " It is asked for twice in this same step; its result is given once.".to_string(),
+    };
+    format!(
+        "ALREADY DONE ({tool}): you made this exact call in this reply and it succeeded, so it \
+was NOT run again.{result} Do not call it again. Write your reply to the user now."
+    )
+}
+
+/// The request that follows a round made only of repeated calls.
+const REPEAT_STOP_NOTE: &str = "The tool call you just repeated had already succeeded, so it \
+was not run again. You no longer have any tools available. Write your reply to the user now, \
+in plain prose, from the tool results above: confirm anything that was saved or set, and \
+answer what they asked. Do not write tool-call syntax.";
+
+/// Tools whose successful result is a sentence about something that is
+/// now done (a fact saved or dropped, a reminder set or cancelled).
+fn is_confirming_tool(name: &str) -> bool {
+    matches!(name, "remember" | "forget" | "set_reminder" | "cancel_reminder")
+}
+
 /// Markers of raw tool-call syntax leaking into visible content. Covers
 /// the formats seen in the field: llama-style `<function=...>`, Qwen/GLM
-/// `<tool_call>` blocks, and the invented `<toolcall>` variant.
+/// `<tool_call>` blocks, and the invented `<toolcall>` variant. DeepSeek's
+/// own markup is recognised by [`dsml_tag`].
 const TOOL_SYNTAX_MARKERS: &[&str] = &["<tool_call", "<function=", "<toolcall"];
+const TOOL_SYNTAX_CLOSERS: &[&str] = &["</tool_call", "</toolcall", "</function"];
+
+/// A tag of DeepSeek's tool-call markup at the start of `text`:
+/// `<｜DSML｜calls>`, `<｜DSML｜invoke name="…">`, `</｜DSML｜parameter>`.
+/// Returns whether it is a closing tag, and its name. The bars are
+/// fullwidth in what the model writes; an ASCII bar and stray spaces
+/// (`<｜DSML｜ calls>`, as seen in the field) are accepted too.
+fn dsml_tag(text: &str) -> Option<(bool, String)> {
+    fn spaces(it: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+        while it.peek() == Some(&' ') {
+            it.next();
+        }
+    }
+    fn bar(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<()> {
+        matches!(it.next()?, '｜' | '|').then_some(())
+    }
+    let mut it = text.trim_start().chars().peekable();
+    if it.next()? != '<' {
+        return None;
+    }
+    spaces(&mut it);
+    let closing = it.peek() == Some(&'/');
+    if closing {
+        it.next();
+        spaces(&mut it);
+    }
+    bar(&mut it)?;
+    spaces(&mut it);
+    for expected in ['d', 's', 'm', 'l'] {
+        if it.next()?.to_ascii_lowercase() != expected {
+            return None;
+        }
+    }
+    spaces(&mut it);
+    bar(&mut it)?;
+    spaces(&mut it);
+    let mut name = String::new();
+    while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_alphabetic() || *c == '_') {
+        name.push(c.to_ascii_lowercase());
+        it.next();
+    }
+    Some((closing, name))
+}
+
+/// Does `line` hold the closing DeepSeek tag for `name` anywhere in it?
+fn closes_dsml(line: &str, name: &str) -> bool {
+    line.char_indices()
+        .filter(|(_, c)| *c == '<')
+        .any(|(i, _)| dsml_tag(&line[i..]).is_some_and(|(closing, n)| closing && n == name))
+}
 
 fn line_starts_syntax(line: &str) -> bool {
     let t = line.trim_start().to_ascii_lowercase();
@@ -819,7 +1018,89 @@ fn line_starts_syntax(line: &str) -> bool {
         // A bare close tag on its own line is syntax too — nested blocks
         // (<tool_call> wrapping <function=…>) end the inner skip at the
         // inner closer and would otherwise leave the outer closer behind.
-        || ["</tool_call", "</toolcall", "</function"].iter().any(|m| t.starts_with(m))
+        || TOOL_SYNTAX_CLOSERS.iter().any(|m| t.starts_with(m))
+        || dsml_tag(line).is_some()
+}
+
+/// What the first characters of a round's text are, as far as can be told.
+#[derive(Debug, PartialEq)]
+enum Lead {
+    /// Too little to tell yet: it could still become markup.
+    Undecided,
+    Prose,
+    Syntax,
+}
+
+fn leading_state(text: &str) -> Lead {
+    let t = text.trim_start();
+    if t.is_empty() {
+        return Lead::Undecided;
+    }
+    if !t.starts_with('<') {
+        return Lead::Prose;
+    }
+    let first_line = t.lines().next().unwrap_or("");
+    if line_starts_syntax(first_line) {
+        return Lead::Syntax;
+    }
+    // A finished first line that is no marker, or one already longer than
+    // any marker's opening, is ordinary text ("<3", "<b>bold</b>").
+    if t.contains('\n') || first_line.chars().count() > 24 {
+        return Lead::Prose;
+    }
+    let so_far: String = first_line
+        .chars()
+        .filter(|c| *c != ' ')
+        .map(|c| if c == '｜' { '|' } else { c.to_ascii_lowercase() })
+        .collect();
+    let could_grow = TOOL_SYNTAX_MARKERS
+        .iter()
+        .chain(TOOL_SYNTAX_CLOSERS)
+        .chain(&["<|dsml|", "</|dsml|"])
+        .any(|m| m.starts_with(so_far.as_str()));
+    if could_grow { Lead::Undecided } else { Lead::Prose }
+}
+
+/// Keeps the START of a round's text off the screen until it is clear that
+/// it is prose and not raw tool-call markup. Prose passes after its first
+/// character; markup is held to the end of the round, where the final
+/// clean-up replaces it. Only the opening is judged: markup in the middle
+/// of an answer still streams, and is removed from the saved reply.
+#[derive(Default)]
+struct SyntaxGate {
+    held: String,
+    open: bool,
+    shut: bool,
+}
+
+impl SyntaxGate {
+    /// Takes the next piece of text; returns what may be shown now.
+    fn push(&mut self, piece: String) -> Option<String> {
+        if self.open {
+            return Some(piece);
+        }
+        if self.shut {
+            return None;
+        }
+        self.held.push_str(&piece);
+        match leading_state(&self.held) {
+            Lead::Undecided => None,
+            Lead::Syntax => {
+                self.shut = true;
+                self.held.clear();
+                None
+            }
+            Lead::Prose => {
+                self.open = true;
+                Some(std::mem::take(&mut self.held))
+            }
+        }
+    }
+
+    /// End of the round: text still being judged was prose after all.
+    fn finish(self) -> Option<String> {
+        (!self.open && !self.shut && !self.held.is_empty()).then_some(self.held)
+    }
 }
 
 /// Only LINE-STARTING markers outside code fences count: the field leaks
@@ -846,28 +1127,47 @@ pub(crate) fn contains_tool_syntax(content: &str) -> bool {
 /// case). Fenced code and inline mentions pass through. Returns the
 /// surviving prose, or `None` only when nothing at all survives.
 pub(crate) fn strip_tool_syntax(content: &str) -> Option<String> {
+    /// What ends the block being skipped.
+    enum Until {
+        /// One of the classic closers (`</tool_call>` …).
+        Closer,
+        /// The closing DeepSeek tag of this name.
+        Dsml(String),
+    }
+    fn ends(line: &str, until: &Until) -> bool {
+        match until {
+            Until::Closer => {
+                let lc = line.to_ascii_lowercase();
+                ["</tool_call>", "</toolcall>", "</function>"].iter().any(|c| lc.contains(c))
+            }
+            Until::Dsml(name) => closes_dsml(line, name),
+        }
+    }
     let mut out: Vec<&str> = Vec::new();
     let mut in_fence = false;
-    let mut skipping = false;
+    let mut skipping: Option<Until> = None;
     for line in content.lines() {
-        if line.trim_start().starts_with("```") && !skipping {
+        if line.trim_start().starts_with("```") && skipping.is_none() {
             in_fence = !in_fence;
             out.push(line);
             continue;
         }
-        if skipping {
-            let lc = line.to_ascii_lowercase();
-            if ["</tool_call>", "</toolcall>", "</function>"].iter().any(|c| lc.contains(c)) {
-                skipping = false;
+        if let Some(until) = &skipping {
+            if ends(line, until) {
+                skipping = None;
             }
             continue;
         }
         if !in_fence && line_starts_syntax(line) {
-            skipping = true;
+            let until = match dsml_tag(line) {
+                // A stray closing tag is dropped by itself.
+                Some((true, _)) => continue,
+                Some((false, name)) => Until::Dsml(name),
+                None => Until::Closer,
+            };
             // A one-line block closes on its own line.
-            let lc = line.to_ascii_lowercase();
-            if ["</tool_call>", "</toolcall>", "</function>"].iter().any(|c| lc.contains(c)) {
-                skipping = false;
+            if !ends(line, &until) {
+                skipping = Some(until);
             }
             continue;
         }
@@ -1730,4 +2030,355 @@ credits limit\",\"tag\":\"NO_MORE_CREDITS\"}",
         }
     }
 
+}
+
+/// Raw tool-call markup must never be the reply, and a call that already
+/// succeeded is not made again (field report 2026-12-22: a fact was saved
+/// five times over, then the sixth attempt arrived as text).
+#[cfg(test)]
+mod markup_tests {
+    use super::*;
+
+    /// DeepSeek's markup as it reached a chat: fullwidth bars, a space
+    /// before the tag name. The fact is invented.
+    const LEAK: &str = "<｜DSML｜ calls>\n\
+<｜DSML｜ invoke name=\"remember\">\n\
+<｜DSML｜ parameter name=\"key\" string=\"true\">favourite_tea</｜DSML｜ parameter>\n\
+<｜DSML｜ parameter name=\"value\" string=\"true\">mint</｜DSML｜ parameter>\n\
+</｜DSML｜ invoke>\n\
+</｜DSML｜ calls>";
+
+    #[test]
+    fn deepseek_markup_is_recognised_in_every_spelling() {
+        assert_eq!(dsml_tag("<｜DSML｜ calls>"), Some((false, "calls".into())));
+        assert_eq!(dsml_tag("<｜DSML｜function_calls>"), Some((false, "function_calls".into())));
+        assert_eq!(dsml_tag("  </｜DSML｜ invoke>"), Some((true, "invoke".into())));
+        assert_eq!(dsml_tag("<|dsml|invoke name=\"x\">"), Some((false, "invoke".into())));
+        assert_eq!(dsml_tag("< | DSML | parameter name=\"k\">"), Some((false, "parameter".into())));
+        for prose in ["<b>bold</b>", "<3", "DSML is a markup", "a <｜DSML｜ calls> mention", "<｜DSM"] {
+            assert_eq!(dsml_tag(prose), None, "{prose}");
+        }
+    }
+
+    #[test]
+    fn a_reply_that_is_only_markup_leaves_nothing() {
+        assert!(contains_tool_syntax(LEAK));
+        assert_eq!(strip_tool_syntax(LEAK), None);
+    }
+
+    #[test]
+    fn prose_around_the_markup_survives() {
+        let reply = format!("Me llamo is how you say it.\n\n{LEAK}\n\nAnything else?");
+        assert_eq!(
+            strip_tool_syntax(&reply).as_deref(),
+            Some("Me llamo is how you say it.\n\n\nAnything else?")
+        );
+        // A value that runs over several lines goes with its tag.
+        let long = "<｜DSML｜calls>\n<｜DSML｜invoke name=\"remember\">\n\
+<｜DSML｜parameter name=\"value\">line one\nline two</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜calls>\nDone.";
+        assert_eq!(strip_tool_syntax(long).as_deref(), Some("Done."));
+        // Cut off mid-block (a stopped stream): everything after the opener goes.
+        assert_eq!(strip_tool_syntax("Sure.\n<｜DSML｜calls>\n<｜DSML｜invoke name=\"x\">").as_deref(), Some("Sure."));
+    }
+
+    #[test]
+    fn talking_about_the_markup_is_not_a_leak() {
+        let fenced = format!("DeepSeek writes its calls like this:\n```\n{LEAK}\n```");
+        assert!(!contains_tool_syntax(&fenced));
+        assert!(!contains_tool_syntax("The tag `<｜DSML｜calls>` opens a block."));
+    }
+
+    /// Feed a text through the gate piece by piece; what reaches the screen.
+    fn through_gate(pieces: &[&str]) -> String {
+        let mut gate = SyntaxGate::default();
+        let mut shown = String::new();
+        for p in pieces {
+            if let Some(s) = gate.push((*p).to_string()) {
+                shown.push_str(&s);
+            }
+        }
+        if let Some(s) = gate.finish() {
+            shown.push_str(&s);
+        }
+        shown
+    }
+
+    #[test]
+    fn the_gate_lets_prose_through_at_once_and_whole() {
+        assert_eq!(through_gate(&["Hel", "lo ", "there"]), "Hello there");
+        assert_eq!(through_gate(&["\n", " ", "Hi"]), "\n Hi");
+        // Text that starts like a tag and is not one.
+        assert_eq!(through_gate(&["<", "3 you"]), "<3 you");
+        assert_eq!(through_gate(&["<", "b>bold</b>"]), "<b>bold</b>");
+        assert_eq!(through_gate(&["<"]), "<");
+        assert_eq!(through_gate(&["<｜", "DS", "L"]), "<｜DSL");
+        // Markup later in an answer is the final clean-up's job, not the gate's.
+        assert!(through_gate(&["Sure.\n", LEAK]).contains("DSML"));
+    }
+
+    #[test]
+    fn the_gate_shows_nothing_of_a_reply_that_opens_with_markup() {
+        // One character at a time: the worst case for deciding early.
+        let chars: Vec<String> = LEAK.chars().map(|c| c.to_string()).collect();
+        let pieces: Vec<&str> = chars.iter().map(String::as_str).collect();
+        assert_eq!(through_gate(&pieces), "");
+        assert_eq!(through_gate(&["\n<tool_", "call>\n{\"name\":\"x\"}\n</tool_call>"]), "");
+        assert_eq!(through_gate(&["<fun", "ction=web_search>"]), "");
+    }
+
+    #[test]
+    fn the_same_call_is_the_same_whatever_its_spacing() {
+        let a = call_key("remember", r#"{"key":"favourite_tea","value":"mint"}"#);
+        assert_eq!(a, call_key("remember", "{ \"key\": \"favourite_tea\",\n \"value\": \"mint\" }"));
+        assert_ne!(a, call_key("remember", r#"{"key":"favourite_tea","value":"chai"}"#));
+        assert_ne!(a, call_key("forget", r#"{"key":"favourite_tea","value":"mint"}"#));
+        // Arguments that are not JSON still compare, as text.
+        assert_eq!(call_key("x", " oops "), call_key("x", "oops"));
+    }
+
+    #[test]
+    fn the_repeat_note_says_it_was_not_run_again() {
+        let short = repeat_note("remember", Some("OK — saved."));
+        assert!(short.contains("NOT run again") && short.contains("OK — saved."), "{short}");
+        let long = repeat_note("web_search", Some(&"x".repeat(5000)));
+        assert!(long.contains("Its result is above.") && long.len() < 400, "{long}");
+        assert!(repeat_note("remember", None).contains("twice in this same step"));
+    }
+}
+
+/// The loop itself, against a stand-in model server that answers each
+/// request with the next line of a script.
+#[cfg(all(test, not(target_os = "windows")))]
+mod repeat_call_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    struct Scripted {
+        base_url: String,
+        /// Every request body the loop sent, in order.
+        requests: Arc<StdMutex<Vec<serde_json::Value>>>,
+    }
+
+    /// One scripted answer: a tool-call round or a text round.
+    #[derive(Clone)]
+    enum Say {
+        Calls(Vec<(&'static str, &'static str)>),
+        Text(&'static str),
+    }
+
+    fn sse(say: &Say) -> String {
+        let (delta, reason) = match say {
+            Say::Calls(calls) => {
+                let calls: Vec<serde_json::Value> = calls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, args))| {
+                        serde_json::json!({
+                            "index": i, "id": format!("call-{i}"), "type": "function",
+                            "function": { "name": name, "arguments": args }
+                        })
+                    })
+                    .collect();
+                (serde_json::json!({ "role": "assistant", "tool_calls": calls }), "tool_calls")
+            }
+            Say::Text(t) => (serde_json::json!({ "role": "assistant", "content": t }), "stop"),
+        };
+        let chunk = serde_json::json!({ "choices": [{ "index": 0, "delta": delta, "finish_reason": null }] });
+        let end = serde_json::json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": reason }] });
+        format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n")
+    }
+
+    async fn scripted(script: Vec<Say>) -> Scripted {
+        let requests = Arc::new(StdMutex::new(Vec::<serde_json::Value>::new()));
+        let r = requests.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |body: String| {
+                let r = r.clone();
+                let script = script.clone();
+                async move {
+                    let n = {
+                        let mut seen = r.lock().unwrap();
+                        seen.push(serde_json::from_str(&body).unwrap_or_default());
+                        seen.len() - 1
+                    };
+                    // Past the end of the script the model would keep
+                    // repeating itself: answer with the last line again.
+                    let say = script.get(n).or(script.last()).expect("a script");
+                    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], sse(say))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Scripted { base_url: format!("http://127.0.0.1:{port}"), requests }
+    }
+
+    struct Ran {
+        reply: String,
+        /// Everything streamed to the screen, joined.
+        shown: String,
+        /// Tools that really started, in order.
+        started: Vec<String>,
+        requests: Vec<serde_json::Value>,
+        db: crate::db::Db,
+    }
+
+    async fn run(script: Vec<Say>) -> Ran {
+        let server = scripted(script).await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("open in-memory sqlite");
+        crate::db::migrate::run(&pool).await.expect("migrations");
+        let db = crate::db::Db { pool };
+        let mut settings = crate::config::LlmSettings::default();
+        settings.provider = "llamacpp".into();
+        settings.base_url = server.base_url.clone();
+        settings.model = "scripted".into();
+        settings.enabled = true;
+        let runtime = ToolRuntime::from_tool_settings(&crate::config::ToolSettings::default())
+            .with_memory(db.clone(), "ALICE")
+            .with_source_msg("msg-1");
+        let shown = Arc::new(StdMutex::new(String::new()));
+        let started = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let (s2, st2) = (shown.clone(), started.clone());
+        let handlers = PipelineHandlers {
+            on_token: Arc::new(move |t: String| s2.lock().unwrap().push_str(&t)),
+            on_reasoning: Arc::new(|_| {}),
+            on_tool: Arc::new(move |e| {
+                if let ToolEvent::Started { name, .. } = e {
+                    st2.lock().unwrap().push(name);
+                }
+            }),
+        };
+        let result = run_pipeline(
+            crate::llm::LlmClient::new(settings),
+            vec![ChatMessage::User {
+                content: "My favourite tea is mint".into(),
+                name: None,
+                image_data_urls: vec![],
+            }],
+            registry::all_definitions(),
+            None,
+            runtime,
+            handlers,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("the turn must finish");
+        let shown = shown.lock().unwrap().clone();
+        let started = started.lock().unwrap().clone();
+        let requests = server.requests.lock().unwrap().clone();
+        Ran { reply: result.final_content, shown, started, requests, db }
+    }
+
+    const SAVE: (&str, &str) = ("remember", r#"{"key":"favourite_tea","value":"mint"}"#);
+    const LEAK: &str = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"remember\">\n\
+<｜DSML｜ parameter name=\"key\" string=\"true\">favourite_tea</｜DSML｜ parameter>\n\
+<｜DSML｜ parameter name=\"value\" string=\"true\">mint</｜DSML｜ parameter>\n\
+</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+
+    fn has_tools(request: &serde_json::Value) -> bool {
+        request.get("tools").and_then(|t| t.as_array()).is_some_and(|t| !t.is_empty())
+    }
+
+    /// THE field case: the model saves, asks to save again, and — with its
+    /// tools taken away — writes the call out as text.
+    #[tokio::test]
+    async fn a_repeated_save_ends_in_a_plain_sentence_not_in_markup() {
+        let ran = run(vec![Say::Calls(vec![SAVE]), Say::Calls(vec![SAVE]), Say::Text(LEAK)]).await;
+        assert_eq!(ran.started, ["remember"], "the save runs ONCE");
+        assert_eq!(ran.requests.len(), 3, "save, the repeat, then the answer — not five rounds");
+        assert!(has_tools(&ran.requests[1]));
+        assert!(!has_tools(&ran.requests[2]), "the answer is asked for without tools");
+        assert!(ran.reply.starts_with("OK — I'll remember that"), "{}", ran.reply);
+        assert!(ran.reply.contains("mint"), "{}", ran.reply);
+        for text in [&ran.reply, &ran.shown] {
+            assert!(!text.contains("DSML") && !text.contains('<'), "markup reached the family: {text}");
+        }
+        assert_eq!(ran.shown, ran.reply, "the screen shows exactly what is saved");
+        let facts = ran.db.list_user_facts("ALICE").await.unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].value, "mint");
+    }
+
+    /// The same, with a model that does write its answer when asked.
+    #[tokio::test]
+    async fn after_a_repeated_save_the_models_own_answer_is_used() {
+        let ran = run(vec![
+            Say::Calls(vec![SAVE]),
+            Say::Calls(vec![SAVE]),
+            Say::Text("Noted: mint tea it is."),
+        ])
+        .await;
+        assert_eq!(ran.started, ["remember"]);
+        assert_eq!(ran.requests.len(), 3);
+        assert_eq!(ran.reply, "Noted: mint tea it is.");
+        assert_eq!(ran.shown, ran.reply);
+        // What the model was told about its repeated call, and then asked.
+        let last = serde_json::to_string(&ran.requests[2]).unwrap();
+        assert!(last.contains("ALREADY DONE (remember)"), "{last}");
+        assert!(last.contains("had already succeeded"), "{last}");
+    }
+
+    /// Nothing changes for a model that behaves: one save, one answer.
+    #[tokio::test]
+    async fn a_single_save_and_an_answer_take_two_rounds() {
+        let ran = run(vec![Say::Calls(vec![SAVE]), Say::Text("Saved.")]).await;
+        assert_eq!(ran.started, ["remember"]);
+        assert_eq!(ran.requests.len(), 2);
+        assert!(has_tools(&ran.requests[1]), "the normal round keeps its tools");
+        assert_eq!((ran.reply.as_str(), ran.shown.as_str()), ("Saved.", "Saved."));
+    }
+
+    /// Two different saves are two saves, and the loop goes on as before.
+    #[tokio::test]
+    async fn a_different_call_is_not_a_repeat() {
+        let other = ("remember", r#"{"key":"favourite_cake","value":"lemon"}"#);
+        let ran = run(vec![Say::Calls(vec![SAVE]), Say::Calls(vec![other]), Say::Text("Both saved.")]).await;
+        assert_eq!(ran.started, ["remember", "remember"]);
+        assert_eq!(ran.requests.len(), 3);
+        assert!(has_tools(&ran.requests[2]), "no early stop: the third round still has its tools");
+        assert_eq!(ran.reply, "Both saved.");
+        assert_eq!(ran.db.list_user_facts("ALICE").await.unwrap().len(), 2);
+    }
+
+    /// The same call twice in ONE step runs once; a new call beside it
+    /// keeps the loop going.
+    #[tokio::test]
+    async fn the_same_call_twice_in_one_step_runs_once() {
+        let ran = run(vec![Say::Calls(vec![SAVE, SAVE]), Say::Text("Saved.")]).await;
+        assert_eq!(ran.started, ["remember"]);
+        assert_eq!(ran.requests.len(), 2);
+        assert!(has_tools(&ran.requests[1]));
+        assert_eq!(ran.reply, "Saved.");
+        let second = serde_json::to_string(&ran.requests[1]).unwrap();
+        assert!(second.contains("twice in this same step"), "{second}");
+    }
+
+    /// A model that never stops repeating and never writes: the family
+    /// still gets the confirmation, after three requests instead of six.
+    #[tokio::test]
+    async fn a_model_that_only_ever_repeats_still_gets_a_real_reply() {
+        let ran = run(vec![Say::Calls(vec![SAVE])]).await;
+        assert_eq!(ran.started, ["remember"]);
+        assert_eq!(ran.requests.len(), 3);
+        assert!(ran.reply.starts_with("OK — I'll remember that"), "{}", ran.reply);
+        assert_eq!(ran.shown, ran.reply);
+    }
+
+    /// Markup as the whole answer of an ordinary round (no tool ran): the
+    /// honest note, and none of the markup on screen.
+    #[tokio::test]
+    async fn markup_instead_of_an_answer_is_never_shown() {
+        let ran = run(vec![Say::Text(LEAK)]).await;
+        assert!(ran.started.is_empty());
+        assert_eq!(ran.reply, TOOL_SYNTAX_NOTE);
+        assert_eq!(ran.shown, TOOL_SYNTAX_NOTE);
+    }
 }
