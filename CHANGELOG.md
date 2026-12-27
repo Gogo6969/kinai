@@ -5,6 +5,16 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.174] — 2026-12-27
+
+### Fixed
+
+- **"The model tried to keep using its tools" instead of an answer.** After
+  several lookups in a row, a model could answer with yet another lookup
+  command, and asking again ended the same way. KinAI now asks once more
+  with everything it found written out as plain text, which brings a real
+  answer. Should that fail too, the reply lists the pages that were found.
+
 ## [0.2.172] — 2026-12-22
 
 ### Fixed

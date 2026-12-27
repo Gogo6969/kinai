@@ -104,6 +104,9 @@ pub async fn run_pipeline(
     // never writes an answer, this is what the family is shown: the thing
     // WAS saved or set, and "please ask again" would do it twice.
     let mut confirmations: Vec<String> = Vec::new();
+    // Pages this turn's lookups turned up. Shown only if the model never
+    // writes its answer (see `unfinished_answer_note`).
+    let mut pages = FoundPages::default();
 
     // An earlier reply in this conversation that denied having web access
     // latches the model into repeating that refusal — measured 0/8 on the
@@ -133,6 +136,9 @@ pub async fn run_pipeline(
             _ => messages.insert(0, ChatMessage::System { content: note }),
         }
     }
+
+    // Everything from here on is this turn's tool work.
+    let turn_start = messages.len();
 
     // For questions that plainly need live data, don't ask the model
     // whether to search — require it. See `force_search` for why this is
@@ -630,6 +636,7 @@ Say the lookup failed and offer to try again.",
                     call_key(&call.function.name, &call.function.arguments),
                     result.clone(),
                 );
+                pages.note(&call.function.name, &call.function.arguments, &result);
                 if is_confirming_tool(&call.function.name) && !confirmations.contains(&result) {
                     confirmations.push(result.clone());
                 }
@@ -772,31 +779,45 @@ contained no information — do not fabricate what they were meant to provide."
             name: None,
             image_data_urls: vec![],
         });
-        let mut handle = llm.stream(&messages, &[], max_tokens, cancel.clone()).await?;
-        // With the tool list empty the server no longer turns a tool call
-        // into a tool call: a model that tries one anyway sends its markup
-        // as plain text. The gate keeps that off the screen.
-        let mut gate = SyntaxGate::default();
-        while let Some(delta) = handle.rx.recv().await {
-            if cancel.is_cancelled() {
-                break;
+        let text = answer_round(&llm, &messages, max_tokens, &cancel, &handlers).await?;
+        // Tools gone, and the model still wrote a tool call: DeepSeek does
+        // this after a run of searches, because the conversation it reads
+        // is full of its own calls. Asking the same way again gives the
+        // same result (seen in the field, several times in a row), so
+        // the second request carries the findings as plain text, with no
+        // tool call in sight. Not when something was saved or set: that
+        // reply comes from `confirmations`.
+        if call_instead_of_answer(&text) && confirmations.is_empty() && !cancel.is_cancelled() {
+            tracing::warn!("answer round was only a tool call; asking once more from plain text");
+            let retry = plain_answer_request(&messages, turn_start);
+            if !accumulated.lock().await.trim().is_empty() {
+                accumulated.lock().await.push_str("\n\n");
+                (handlers.on_token)("\n\n".into());
             }
-            match delta {
-                ChatDelta::Token(t) => {
-                    accumulated.lock().await.push_str(&t);
-                    if let Some(shown) = gate.push(t) {
-                        (handlers.on_token)(shown);
-                    }
+            let second = match answer_round(&llm, &retry, max_tokens, &cancel, &handlers).await {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!(
+                        "second answer round failed: {}",
+                        crate::logsafe::error(&format!("{e:#}"))
+                    );
+                    String::new()
                 }
-                ChatDelta::Reasoning(r) => {
-                    (handlers.on_reasoning)(r);
-                }
-                ChatDelta::Done { .. } | ChatDelta::Error(_) => break,
-                _ => {}
+            };
+            if cancel.is_cancelled() && (second.trim().is_empty() || call_instead_of_answer(&second)) {
+                (handlers.on_token)(STOPPED_NOTE.to_string());
+                accumulated.lock().await.push_str(STOPPED_NOTE);
+            } else if second.trim().is_empty() || call_instead_of_answer(&second) {
+                tracing::warn!(pages = pages.len(), "no written answer after two requests");
+                let note = unfinished_answer_note(&pages);
+                (handlers.on_token)(note.clone());
+                accumulated.lock().await.push_str(&note);
+            } else {
+                tracing::info!("the second request brought the answer");
+                accumulated.lock().await.push_str(&second);
             }
-        }
-        if let Some(shown) = gate.finish() {
-            (handlers.on_token)(shown);
+        } else {
+            accumulated.lock().await.push_str(&text);
         }
     }
 
@@ -853,11 +874,9 @@ contained no information — do not fabricate what they were meant to provide."
 /// had no web access. State the truth deterministically, so the warning is
 /// there no matter how the model chose to narrate the failure.
 /// Shown when the model's entire visible reply was raw tool-call syntax
-/// (stripped above). Honest about whose fault it is — retrying usually
-/// works, and nothing is wrong with the server or KinAI's tools.
-pub const TOOL_SYNTAX_NOTE: &str = "⚠️ The model tried to keep using its tools \
-instead of writing an answer — a model quirk, not a KinAI or server problem. \
-Please ask again; a retry usually completes normally.";
+/// (stripped above) and there is nothing better to show.
+pub const TOOL_SYNTAX_NOTE: &str = "⚠️ The model kept trying to use its tools \
+instead of writing an answer. Please ask again with a little more detail.";
 
 pub(crate) const ALL_LOOKUPS_FAILED_BANNER: &str =
     "\n\n_⚠️ Every web lookup for this answer failed, so nothing above comes from a live \
@@ -869,6 +888,195 @@ search does work; this was a failure of the lookup itself. Ask again to retry it
 /// would train the family to ignore the banner.
 pub(crate) fn every_lookup_failed(invocations: usize, failures: usize) -> bool {
     invocations > 0 && failures >= invocations
+}
+
+/// One request without tools: streams what is prose, returns all of it.
+/// With the tool list empty the server no longer turns a tool call into a
+/// tool call: a model that tries one anyway sends its markup as plain
+/// text. The gate keeps that off the screen.
+async fn answer_round(
+    llm: &LlmClient,
+    messages: &[ChatMessage],
+    max_tokens: Option<usize>,
+    cancel: &CancellationToken,
+    handlers: &PipelineHandlers,
+) -> Result<String> {
+    let mut handle = llm.stream(messages, &[], max_tokens, cancel.clone()).await?;
+    let mut text = String::new();
+    let mut gate = SyntaxGate::default();
+    while let Some(delta) = handle.rx.recv().await {
+        if cancel.is_cancelled() {
+            break;
+        }
+        match delta {
+            ChatDelta::Token(t) => {
+                text.push_str(&t);
+                if let Some(shown) = gate.push(t) {
+                    (handlers.on_token)(shown);
+                }
+            }
+            ChatDelta::Reasoning(r) => {
+                (handlers.on_reasoning)(r);
+            }
+            ChatDelta::Done { .. } | ChatDelta::Error(_) => break,
+            _ => {}
+        }
+    }
+    if let Some(shown) = gate.finish() {
+        (handlers.on_token)(shown);
+    }
+    Ok(text)
+}
+
+/// The round ended in a tool call instead of an answer: markup, with
+/// nothing beside it or only a lead-in ("let me open the library's own
+/// page"). A longer text that also holds markup is an answer; the final
+/// clean-up takes the markup out of it.
+fn call_instead_of_answer(text: &str) -> bool {
+    contains_tool_syntax(text)
+        && strip_tool_syntax(text).map_or(0, |t| t.chars().count()) < 300
+}
+
+/// The conversation again, with this turn's tool calls and results (from
+/// `turn_start` on) rewritten as plain findings inside the user's own
+/// message. No message in it is a tool call, so there is none to imitate.
+fn plain_answer_request(messages: &[ChatMessage], turn_start: usize) -> Vec<ChatMessage> {
+    let (before, turn) = messages.split_at(turn_start.min(messages.len()));
+    let mut calls: std::collections::HashMap<&str, &ToolCallFunction> =
+        std::collections::HashMap::new();
+    let mut findings = String::new();
+    for m in turn {
+        match m {
+            ChatMessage::Assistant { tool_calls, .. } => {
+                for c in tool_calls {
+                    calls.insert(&c.id, &c.function);
+                }
+            }
+            ChatMessage::Tool { content, tool_call_id } => {
+                let what = calls
+                    .get(tool_call_id.as_str())
+                    .map(|f| format!("{} {}", f.name, f.arguments))
+                    .unwrap_or_default();
+                findings.push_str(&format!("--- {what}\n{content}\n\n"));
+            }
+            _ => {}
+        }
+    }
+    let ask = format!(
+        "\n\n=====\nThe lookups for the message above are finished. What they returned:\n\n\
+{findings}=====\nThere are no tools now and nothing more can be looked up. Answer the message \
+above in plain prose from these findings and the conversation. Entries marked TOOL FAILED hold no \
+information. If the findings settle only part of it, give that part and say what is still \
+unknown. Start directly with the answer."
+    );
+    let mut out = before.to_vec();
+    match out.last_mut() {
+        Some(ChatMessage::User { content, .. }) => content.push_str(&ask),
+        _ => out.push(ChatMessage::User {
+            content: ask,
+            name: None,
+            image_data_urls: vec![],
+        }),
+    }
+    out
+}
+
+/// Addresses seen in this turn's successful lookups: pages the model chose
+/// to open first, then search hits in their order.
+#[derive(Default)]
+struct FoundPages {
+    opened: Vec<String>,
+    /// (title, address)
+    hits: Vec<(String, String)>,
+}
+
+impl FoundPages {
+    fn note(&mut self, tool: &str, arguments: &str, result: &str) {
+        match tool {
+            "fetch_page" => {
+                // A page that gave next to nothing is no help to a reader.
+                if result.chars().count() < 500 {
+                    return;
+                }
+                let url = serde_json::from_str::<serde_json::Value>(arguments)
+                    .ok()
+                    .and_then(|v| v.get("url")?.as_str().map(str::to_string));
+                if let Some(u) = url.filter(|u| is_plain_web_address(u)) {
+                    self.opened.push(u);
+                }
+            }
+            "web_search" => {
+                // "1. Title · date [engine]" … then the address on its own line.
+                let mut title: Option<String> = None;
+                for line in result.lines() {
+                    let t = line.trim();
+                    if is_plain_web_address(t) {
+                        if let Some(title) = title.take() {
+                            self.hits.push((title, t.to_string()));
+                        }
+                    } else if let Some((n, rest)) = line.split_once(". ") {
+                        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
+                            let end = rest
+                                .find(" · ")
+                                .or_else(|| rest.rfind(" ["))
+                                .unwrap_or(rest.len());
+                            title = Some(rest[..end].to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// At most four, each address once.
+    fn best(&self) -> Vec<(String, String)> {
+        let title_of = |url: &str| self.hits.iter().find(|(_, u)| u == url).map(|(t, _)| t.clone());
+        let mut out: Vec<(String, String)> = Vec::new();
+        let opened = self
+            .opened
+            .iter()
+            .map(|u| (title_of(u).unwrap_or_else(|| site_of(u)), u.clone()));
+        for (title, url) in opened.chain(self.hits.iter().cloned()) {
+            if out.len() < 4 && !out.iter().any(|(_, u)| *u == url) {
+                let title: String =
+                    title.chars().filter(|c| !"[]*_`<>".contains(*c)).take(90).collect();
+                let title = title.trim();
+                let title = if title.is_empty() { site_of(&url) } else { title.to_string() };
+                out.push((title, url));
+            }
+        }
+        out
+    }
+
+    fn len(&self) -> usize {
+        self.best().len()
+    }
+}
+
+/// An http(s) address that is safe to put inside a Markdown link.
+fn is_plain_web_address(s: &str) -> bool {
+    (s.starts_with("https://") || s.starts_with("http://"))
+        && !s.contains(|c: char| c.is_whitespace() || "()<>[]".contains(c))
+}
+
+fn site_of(url: &str) -> String {
+    url.split('/').nth(2).unwrap_or(url).trim_start_matches("www.").to_string()
+}
+
+/// The reply when the model looked things up and wrote no answer in two
+/// requests: what it found, so the lookup was not for nothing.
+fn unfinished_answer_note(pages: &FoundPages) -> String {
+    let best = pages.best();
+    if best.is_empty() {
+        return TOOL_SYNTAX_NOTE.to_string();
+    }
+    let list: Vec<String> = best.iter().map(|(t, u)| format!("- [{t}]({u})")).collect();
+    format!(
+        "⚠️ I looked this up but could not finish writing the answer. These are the pages I \
+found:\n\n{}\n\nAsking again with a little more detail can help.",
+        list.join("\n")
+    )
 }
 
 /// Which diagnostic to show when a turn produced no visible text at all.
@@ -2380,5 +2588,99 @@ mod repeat_call_tests {
         assert!(ran.started.is_empty());
         assert_eq!(ran.reply, TOOL_SYNTAX_NOTE);
         assert_eq!(ran.shown, TOOL_SYNTAX_NOTE);
+    }
+
+    /// Needs no network: a calculation is a lookup like any other here.
+    const SUMS: [(&str, &str); 5] = [
+        ("calculator", r#"{"expression":"1+1"}"#),
+        ("calculator", r#"{"expression":"2+2"}"#),
+        ("calculator", r#"{"expression":"3+3"}"#),
+        ("calculator", r#"{"expression":"4+4"}"#),
+        ("calculator", r#"{"expression":"5+5"}"#),
+    ];
+    const SEARCH_LEAK: &str = "<｜DSML｜calls>\n<｜DSML｜invoke name=\"web_search\">\n\
+<｜DSML｜parameter name=\"query\" string=\"true\">opening hours</｜DSML｜parameter>\n\
+</｜DSML｜invoke>\n</｜DSML｜calls>";
+
+    fn five_rounds_then(rest: &[Say]) -> Vec<Say> {
+        SUMS.iter().map(|c| Say::Calls(vec![*c])).chain(rest.iter().cloned()).collect()
+    }
+
+    /// The field case (wording invented): every round looks
+    /// something up, the answer round is one more call written as text.
+    #[tokio::test]
+    async fn a_call_instead_of_the_answer_is_asked_again_from_plain_text() {
+        let ran = run(five_rounds_then(&[
+            Say::Text(SEARCH_LEAK),
+            Say::Text("The library opens at nine."),
+        ]))
+        .await;
+        assert_eq!(ran.requests.len(), 7, "five rounds, the answer round, one more");
+        assert_eq!(ran.reply, "The library opens at nine.");
+        assert_eq!(ran.shown, ran.reply);
+        let last = &ran.requests[6];
+        assert!(!has_tools(last));
+        let roles: Vec<&str> = last["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert!(roles.iter().all(|r| *r != "tool" && *r != "assistant"), "{roles:?}");
+        let text = last.to_string();
+        assert!(!text.contains("tool_calls"), "{text}");
+        assert!(text.contains("My favourite tea is mint"), "the question is kept: {text}");
+        assert!(text.contains("5+5"), "the findings are there: {text}");
+    }
+
+    /// The other field shape: a sentence that announces the next lookup,
+    /// then the call. That sentence is not the answer.
+    #[tokio::test]
+    async fn a_lead_in_before_the_call_is_not_taken_for_the_answer() {
+        const LEAD_IN: &str = "Let me open the library's own page.\n\n<｜DSML｜calls>\n\
+<｜DSML｜invoke name=\"fetch_page\">\n</｜DSML｜invoke>\n</｜DSML｜calls>";
+        let ran = run(five_rounds_then(&[Say::Text(LEAD_IN), Say::Text("It opens at nine.")])).await;
+        assert_eq!(ran.requests.len(), 7);
+        assert_eq!(ran.reply, "It opens at nine.");
+        // A real answer with a stray call after it is kept, not redone.
+        let long = format!("{}\n{SEARCH_LEAK}", "A useful sentence. ".repeat(30));
+        assert!(!call_instead_of_answer(&long));
+    }
+
+    /// Never writes an answer: one extra request, then an honest note.
+    #[tokio::test]
+    async fn two_calls_instead_of_an_answer_end_in_a_note() {
+        let ran = run(five_rounds_then(&[Say::Text(SEARCH_LEAK)])).await;
+        assert_eq!(ran.requests.len(), 7);
+        assert_eq!(ran.reply, TOOL_SYNTAX_NOTE);
+        assert_eq!(ran.shown, ran.reply);
+    }
+
+    /// An answer round that answers is not asked twice.
+    #[tokio::test]
+    async fn a_written_answer_is_not_asked_for_again() {
+        let ran = run(five_rounds_then(&[Say::Text("Ten.")])).await;
+        assert_eq!(ran.requests.len(), 6);
+        assert_eq!(ran.reply, "Ten.");
+    }
+
+    #[test]
+    fn the_note_lists_opened_pages_first_and_each_page_once() {
+        let mut p = FoundPages::default();
+        p.note(
+            "web_search",
+            "{}",
+            "1. Library [hours] · 2026-01-02 [bing]\n   text. More\n   https://a.example/hours\n\
+2. Rates [google]\n   snippet\n   https://b.example/rates",
+        );
+        p.note("fetch_page", r#"{"url":"https://b.example/rates"}"#, &"x".repeat(600));
+        p.note("fetch_page", r#"{"url":"https://c.example/empty"}"#, "nothing");
+        let note = unfinished_answer_note(&p);
+        let links: Vec<&str> = note.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(
+            links,
+            ["- [Rates](https://b.example/rates)", "- [Library hours](https://a.example/hours)"]
+        );
+        assert_eq!(unfinished_answer_note(&FoundPages::default()), TOOL_SYNTAX_NOTE);
     }
 }
