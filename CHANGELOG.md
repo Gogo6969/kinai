@@ -5,6 +5,31 @@ All notable changes to KinAI are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.175] — 2026-12-29
+
+### Added
+
+- **New chat and Help in the model menu.** The menu beside the message box
+  now starts with "New chat" (what you have already typed stays in the box)
+  and ends with "Help — all commands", which lists every slash command. It
+  opens with a single model set up too, and its background is solid, so the
+  conversation no longer shines through.
+
+### Fixed
+
+- **"Request exceeds the available context size" instead of an answer.**
+  Pages full of prices and numbers are longer for some models than KinAI
+  thought, so a question with many lookups could end in a raw server error.
+  - Lengths are now counted on the safe side, digit by digit, and the tool
+    list and the model's own lookup commands are counted too.
+  - If a request is still too long, KinAI shortens the pages it found and
+    asks again. Should that fail as well, it says so in plain words.
+- **New devices could stop finding the host.** One malformed packet from any
+  device on the network ended the host's announcements until KinAI was
+  restarted. Such packets are now ignored, and if the announcements or the
+  search ever stop, KinAI starts them again within a minute. Devices that
+  were already set up were not affected.
+
 ## [0.2.174] — 2026-12-27
 
 ### Fixed
