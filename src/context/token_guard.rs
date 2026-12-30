@@ -20,6 +20,51 @@ pub fn count_tokens(s: &str) -> usize {
     BPE.encode_with_special_tokens(s).len()
 }
 
+/// How many tokens this text may cost on ANY model we talk to.
+///
+/// `count_tokens` counts the way one model family does, which packs up to
+/// three digits into a token. Qwen and others spend one token on every
+/// digit: a page of prices and article numbers measured 7,400 here and
+/// 11,089 on the model server. Use this one wherever being too low means
+/// the server refuses the request.
+pub fn count_tokens_upper(s: &str) -> usize {
+    let mut extra = 0usize;
+    let mut run = 0usize;
+    for b in s.bytes().chain(std::iter::once(b' ')) {
+        if b.is_ascii_digit() {
+            run += 1;
+        } else {
+            extra += run - run.div_ceil(3);
+            run = 0;
+        }
+    }
+    let n = count_tokens(s) + extra;
+    n + n / 32
+}
+
+/// `estimate_messages` on the safe side, with the model's own tool calls
+/// counted too: they are sent back to it in every later request.
+pub fn estimate_messages_upper(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .map(|m| {
+            let calls: usize = match m {
+                ChatMessage::Assistant { tool_calls, .. } => tool_calls
+                    .iter()
+                    .map(|c| {
+                        count_tokens_upper(&c.function.name)
+                            + count_tokens_upper(&c.function.arguments)
+                            + 2 * PER_MESSAGE_OVERHEAD
+                    })
+                    .sum(),
+                _ => 0,
+            };
+            count_tokens_upper(m.content()) + calls + PER_MESSAGE_OVERHEAD
+        })
+        .sum::<usize>()
+        + 2
+}
+
 pub fn estimate_messages(messages: &[ChatMessage]) -> usize {
     messages
         .iter()
@@ -78,5 +123,42 @@ pub fn trim_to_fit(messages: &mut Vec<ChatMessage>, budget: usize) {
                 content.push_str("\n…(truncated)");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod upper_tests {
+    use super::*;
+
+    /// A shop page of this shape measured 7,400 with `count_tokens` and
+    /// 11,089 on the model server (Qwen, one token per digit).
+    #[test]
+    fn every_digit_counts() {
+        let page = "no. 48213377 $ 19.95\n".repeat(200);
+        let digits = page.bytes().filter(u8::is_ascii_digit).count();
+        assert!(count_tokens_upper(&page) > digits);
+        assert!(count_tokens_upper(&page) as f64 > count_tokens(&page) as f64 * 1.4);
+    }
+
+    #[test]
+    fn prose_is_hardly_affected() {
+        let prose = "The library opens at nine and closes in the evening. ".repeat(50);
+        let (n, upper) = (count_tokens(&prose), count_tokens_upper(&prose));
+        assert!(upper >= n && upper <= n + n / 20, "{n} {upper}");
+    }
+
+    #[test]
+    fn the_models_own_calls_are_counted() {
+        let call = |arguments: String| ChatMessage::Assistant {
+            content: String::new(),
+            tool_calls: vec![crate::context::ToolCall {
+                id: "c1".into(),
+                r#type: "function".into(),
+                function: crate::context::ToolCallFunction { name: "web_search".into(), arguments },
+            }],
+        };
+        let short = estimate_messages_upper(&[call("{}".into())]);
+        let long = estimate_messages_upper(&[call("tea ".repeat(200))]);
+        assert!(long > short + 150, "{short} {long}");
     }
 }

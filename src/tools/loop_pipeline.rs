@@ -153,10 +153,13 @@ pub async fn run_pipeline(
     // against it, so a tool-heavy turn degrades to truncated results
     // instead of a 400 from the model server after the work is done.
     let window = llm.settings.context_window;
-    let mut tool_tokens_left = tool_output_budget(
-        window,
-        crate::context::token_guard::estimate_messages(&messages),
-        max_tokens,
+    let mut tool_tokens_left = charge_tool_list(
+        tool_output_budget(
+            window,
+            crate::context::token_guard::estimate_messages_upper(&messages),
+            max_tokens,
+        ),
+        &tools,
     );
     tracing::debug!(window, tool_tokens_left, "tool-output budget for this turn");
 
@@ -181,11 +184,12 @@ pub async fn run_pipeline(
         } else {
             (tools.as_slice(), false)
         };
-        let mut handle = match llm
-            .stream_with_choice(&messages, round_tools, max_tokens, cancel.clone(), force_flag)
-            .await
+        let (mut handle, shortened) = match stream_fitting(
+            &llm, &mut messages, turn_start, round_tools, max_tokens, &cancel, force_flag,
+        )
+        .await
         {
-            Ok(h) => h,
+            Ok(opened) => opened,
             // The provider refuses to be forced. DeepSeek's thinking mode
             // rejects `tool_choice: "required"` outright, and before this
             // the whole turn died with a raw 400 in the chat. Forcing is
@@ -198,11 +202,17 @@ pub async fn run_pipeline(
                     crate::logsafe::error(&format!("{e:#}"))
                 );
                 force_rounds_left = 0;
-                llm.stream_with_choice(&messages, tools.as_slice(), max_tokens, cancel.clone(), false)
-                    .await?
+                stream_fitting(
+                    &llm, &mut messages, turn_start, tools.as_slice(), max_tokens, &cancel, false,
+                )
+                .await?
             }
             Err(e) => return Err(e),
         };
+        if shortened {
+            // The server had to be asked twice: the window is full.
+            tool_tokens_left = 0;
+        }
         let mut content_buf = String::new();
         let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
         let mut finished = false;
@@ -391,6 +401,12 @@ pub async fn run_pipeline(
             content: content_buf,
             tool_calls: assistant_calls.clone(),
         });
+        // The model reads its own calls again in every later request.
+        if let Some(own) = messages.last() {
+            tool_tokens_left = tool_tokens_left.saturating_sub(
+                crate::context::token_guard::estimate_messages_upper(std::slice::from_ref(own)),
+            );
+        }
 
         // The round's calls run CONCURRENTLY (capped), then their results
         // are accounted for strictly in the model's call order. A research
@@ -608,7 +624,7 @@ Say the lookup failed and offer to try again.",
                 Outcome::Repeat { note } => {
                     round_repeats += 1;
                     tool_tokens_left = tool_tokens_left
-                        .saturating_sub(crate::context::token_guard::count_tokens(&note));
+                        .saturating_sub(crate::context::token_guard::count_tokens_upper(&note));
                     messages.push(ChatMessage::Tool {
                         content: note,
                         tool_call_id: call.id,
@@ -693,7 +709,7 @@ actually asked.)\n<<<FETCHED PAGE>>>\n{result}\n<<<END FETCHED PAGE>>>"
             };
             let (result, cut) =
                 fit_tool_result(result, tool_tokens_left, cap_for_tool(&call.function.name));
-            let cost = crate::context::token_guard::count_tokens(&result);
+            let cost = crate::context::token_guard::count_tokens_upper(&result);
             tool_tokens_left = tool_tokens_left.saturating_sub(cost);
             if cut.happened() {
                 // Sizes only — what the tool returned is the family's
@@ -779,7 +795,8 @@ contained no information — do not fabricate what they were meant to provide."
             name: None,
             image_data_urls: vec![],
         });
-        let text = answer_round(&llm, &messages, max_tokens, &cancel, &handlers).await?;
+        let text =
+            answer_round(&llm, &mut messages, turn_start, max_tokens, &cancel, &handlers).await?;
         // Tools gone, and the model still wrote a tool call: DeepSeek does
         // this after a run of searches, because the conversation it reads
         // is full of its own calls. Asking the same way again gives the
@@ -789,12 +806,17 @@ contained no information — do not fabricate what they were meant to provide."
         // reply comes from `confirmations`.
         if call_instead_of_answer(&text) && confirmations.is_empty() && !cancel.is_cancelled() {
             tracing::warn!("answer round was only a tool call; asking once more from plain text");
-            let retry = plain_answer_request(&messages, turn_start);
+            let mut retry = plain_answer_request(&messages, turn_start);
+            let nothing_to_cut = retry.len();
             if !accumulated.lock().await.trim().is_empty() {
                 accumulated.lock().await.push_str("\n\n");
                 (handlers.on_token)("\n\n".into());
             }
-            let second = match answer_round(&llm, &retry, max_tokens, &cancel, &handlers).await {
+            let second = match answer_round(
+                &llm, &mut retry, nothing_to_cut, max_tokens, &cancel, &handlers,
+            )
+            .await
+            {
                 Ok(t) => t,
                 Err(e) => {
                     tracing::warn!(
@@ -890,18 +912,109 @@ pub(crate) fn every_lookup_failed(invocations: usize, failures: usize) -> bool {
     invocations > 0 && failures >= invocations
 }
 
+/// Send the request; if the server answers that the prompt is longer than
+/// the model can hold, shorten what this turn's lookups brought in (from
+/// `turn_start` on) and ask again. The budget should keep a turn from ever
+/// getting here, but it is an estimate made with another model's word
+/// list, and being a little off used to cost the whole turn after all its
+/// lookups were done (field report 2026-12-29).
+///
+/// The flag says whether anything had to be shortened.
+async fn stream_fitting(
+    llm: &LlmClient,
+    messages: &mut [ChatMessage],
+    turn_start: usize,
+    tools: &[ToolDef],
+    max_tokens: Option<usize>,
+    cancel: &CancellationToken,
+    force_tool: bool,
+) -> Result<(crate::llm::stream::StreamHandle, bool)> {
+    const TRIES: usize = 3;
+    let mut tried = 1;
+    loop {
+        let e = match llm
+            .stream_with_choice(messages, tools, max_tokens, cancel.clone(), force_tool)
+            .await
+        {
+            Ok(h) => return Ok((h, tried > 1)),
+            Err(e) => e,
+        };
+        let Some(overflow) = crate::llm::context_overflow(&e.to_string()) else {
+            return Err(e);
+        };
+        let start = turn_start.min(messages.len());
+        let shortened = tried < TRIES && shorten_lookups(&mut messages[start..], overflow);
+        tracing::warn!(
+            sizes = ?overflow.sizes,
+            tried,
+            asking_again = shortened,
+            "the prompt is longer than the model can hold"
+        );
+        if !shortened {
+            return Err(anyhow::anyhow!(prompt_too_long_note(&llm.settings.model)));
+        }
+        tried += 1;
+    }
+}
+
+/// Shown when a prompt does not fit even with the lookups shortened.
+fn prompt_too_long_note(model: &str) -> String {
+    format!(
+        "This was more text than the model ({model}) can hold at once, so there is no answer. \
+Ask a narrower question, start fresh with /newchat, or pick another model."
+    )
+}
+
+/// Cut this turn's longer lookup results so that the prompt fits with room
+/// to answer. False when there is nothing worth cutting.
+fn shorten_lookups(turn: &mut [ChatMessage], overflow: crate::llm::ContextOverflow) -> bool {
+    use crate::context::token_guard::count_tokens_upper;
+    /// Short results (a sum, a search with one hit) are kept whole.
+    const WORTH_CUTTING: usize = 300;
+    let long: Vec<(usize, usize)> = turn
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| match m {
+            ChatMessage::Tool { content, .. } => Some((i, count_tokens_upper(content))),
+            _ => None,
+        })
+        .filter(|(_, n)| *n > WORTH_CUTTING)
+        .collect();
+    let total: usize = long.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return false;
+    }
+    let excess = match overflow.sizes {
+        Some((prompt, window)) => {
+            prompt.saturating_sub(window) + GENERATION_RESERVE.min(window / 4)
+        }
+        None => total / 3,
+    };
+    // A little more than asked for: the notes about the cut cost something.
+    let keep = (1.0 - excess as f64 * 1.15 / total as f64).clamp(0.1, 0.9);
+    for (i, n) in long {
+        if let ChatMessage::Tool { content, .. } = &mut turn[i] {
+            let budget = ((n as f64) * keep) as usize;
+            *content = fit_tool_result(std::mem::take(content), budget.max(1), usize::MAX).0;
+        }
+    }
+    true
+}
+
 /// One request without tools: streams what is prose, returns all of it.
 /// With the tool list empty the server no longer turns a tool call into a
 /// tool call: a model that tries one anyway sends its markup as plain
 /// text. The gate keeps that off the screen.
 async fn answer_round(
     llm: &LlmClient,
-    messages: &[ChatMessage],
+    messages: &mut [ChatMessage],
+    turn_start: usize,
     max_tokens: Option<usize>,
     cancel: &CancellationToken,
     handlers: &PipelineHandlers,
 ) -> Result<String> {
-    let mut handle = llm.stream(messages, &[], max_tokens, cancel.clone()).await?;
+    let (mut handle, _) =
+        stream_fitting(llm, messages, turn_start, &[], max_tokens, cancel, false).await?;
     let mut text = String::new();
     let mut gate = SyntaxGate::default();
     while let Some(delta) = handle.rx.recv().await {
@@ -1554,6 +1667,18 @@ fn tool_output_budget(window: usize, prompt_tokens: usize, max_tokens: Option<us
         .saturating_sub(SAFETY)
 }
 
+/// The list of tools travels with every request until the answer round and
+/// takes room too. Never more than half of what is left: on a small window
+/// the lookups would otherwise come back empty, while the answer round,
+/// which carries no tool list, has the room for them.
+fn charge_tool_list(budget: usize, tools: &[ToolDef]) -> usize {
+    let list: usize = tools
+        .iter()
+        .map(|t| crate::context::token_guard::count_tokens_upper(&t.schema.to_string()))
+        .sum();
+    budget.saturating_sub(list).max(budget / 2)
+}
+
 /// Shrink one tool result to `budget` tokens, on a char boundary, with a
 /// marker so the model knows it is reading a fragment and does not report
 /// a partial list as complete.
@@ -1581,19 +1706,19 @@ Tell the user the lookup succeeded but could not be included, and suggest a narr
             Cut::Omitted,
         );
     }
-    if crate::context::token_guard::count_tokens(&capped) <= budget_tokens {
+    if crate::context::token_guard::count_tokens_upper(&capped) <= budget_tokens {
         return (capped, cut);
     }
     // Cut by characters using the observed chars-per-token ratio, then
     // shrink until it really fits — the ratio varies with the content
     // (JSON and CJK tokenize very differently from English prose).
-    let total_tokens = crate::context::token_guard::count_tokens(&capped).max(1);
+    let total_tokens = crate::context::token_guard::count_tokens_upper(&capped).max(1);
     let ratio = capped.chars().count() as f64 / total_tokens as f64;
     let mut take = ((budget_tokens as f64) * ratio) as usize;
     loop {
         let head: String = capped.chars().take(take).collect();
         let candidate = format!("{head}{NOTE}");
-        if crate::context::token_guard::count_tokens(&candidate) <= budget_tokens || take < 200 {
+        if crate::context::token_guard::count_tokens_upper(&candidate) <= budget_tokens || take < 200 {
             return (candidate, Cut::Budget);
         }
         take = take * 3 / 4;
@@ -2372,10 +2497,15 @@ mod repeat_call_tests {
     enum Say {
         Calls(Vec<(&'static str, &'static str)>),
         Text(&'static str),
+        /// What llama.cpp answers when the prompt does not fit.
+        TooLong,
     }
 
     fn sse(say: &Say) -> String {
         let (delta, reason) = match say {
+            Say::TooLong => {
+                return r#"{"error":{"code":400,"message":"request (49530 tokens) exceeds the available context size (49152 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":49530,"n_ctx":49152}}"#.into()
+            }
             Say::Calls(calls) => {
                 let calls: Vec<serde_json::Value> = calls
                     .iter()
@@ -2413,7 +2543,11 @@ mod repeat_call_tests {
                     // Past the end of the script the model would keep
                     // repeating itself: answer with the last line again.
                     let say = script.get(n).or(script.last()).expect("a script");
-                    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], sse(say))
+                    let status = match say {
+                        Say::TooLong => axum::http::StatusCode::BAD_REQUEST,
+                        _ => axum::http::StatusCode::OK,
+                    };
+                    (status, [(axum::http::header::CONTENT_TYPE, "text/event-stream")], sse(say))
                 }
             }),
         );
@@ -2662,6 +2796,93 @@ mod repeat_call_tests {
         let ran = run(five_rounds_then(&[Say::Text("Ten.")])).await;
         assert_eq!(ran.requests.len(), 6);
         assert_eq!(ran.reply, "Ten.");
+    }
+
+    /// A question, one lookup and the page it brought: prices and article
+    /// numbers, the kind of text whose length was misjudged.
+    fn turn_with_a_long_page() -> Vec<ChatMessage> {
+        let page: String = (0..1500)
+            .map(|i| format!("Teapot {i} $ {}.95 no. {}\n", 10 + i % 80, 4_100_000 + i * 37))
+            .collect();
+        vec![
+            ChatMessage::User {
+                content: "Which shop sells teapots?".into(),
+                name: None,
+                image_data_urls: vec![],
+            },
+            ChatMessage::Assistant {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: "c1".into(),
+                    r#type: "function".into(),
+                    function: ToolCallFunction {
+                        name: "fetch_page".into(),
+                        arguments: r#"{"url":"https://shop.example/teapots"}"#.into(),
+                    },
+                }],
+            },
+            ChatMessage::Tool { content: page, tool_call_id: "c1".into() },
+        ]
+    }
+
+    async fn ask(
+        script: Vec<Say>,
+        messages: &mut [ChatMessage],
+    ) -> (Result<bool>, Vec<serde_json::Value>) {
+        let server = scripted(script).await;
+        let mut settings = crate::config::LlmSettings::default();
+        settings.provider = "llamacpp".into();
+        settings.base_url = server.base_url.clone();
+        settings.model = "scripted".into();
+        let llm = crate::llm::LlmClient::new(settings);
+        let got =
+            stream_fitting(&llm, messages, 1, &[], None, &CancellationToken::new(), false).await;
+        let seen = server.requests.lock().unwrap().clone();
+        (got.map(|(_, shortened)| shortened), seen)
+    }
+
+    /// The 2026-12-29 field case: every lookup done, the prompt 378 tokens
+    /// too long. The page is shortened and the question asked again.
+    #[tokio::test]
+    async fn a_prompt_that_is_too_long_is_shortened_and_asked_again() {
+        let mut messages = turn_with_a_long_page();
+        let before = messages[2].content().len();
+        let (got, seen) = ask(vec![Say::TooLong, Say::Text("Two shops do.")], &mut messages).await;
+        assert!(got.unwrap(), "the caller is told that something was cut");
+        assert_eq!(seen.len(), 2);
+        let after = messages[2].content().len();
+        assert!(after < before && after > before / 2, "cut from {before} to {after}");
+        assert!(messages[2].content().contains("INCOMPLETE"));
+        assert!(seen[1].to_string().contains("Which shop sells teapots?"));
+    }
+
+    /// It never fits: three requests, then a sentence a person can read.
+    #[tokio::test]
+    async fn a_prompt_that_never_fits_ends_in_plain_words() {
+        let mut messages = turn_with_a_long_page();
+        let (got, seen) = ask(vec![Say::TooLong], &mut messages).await;
+        assert_eq!(seen.len(), 3);
+        let said = got.unwrap_err().to_string();
+        assert_eq!(said, prompt_too_long_note("scripted"));
+        assert!(!said.contains('{') && !said.contains("400"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn with_no_lookup_to_shorten_it_is_not_asked_again() {
+        let mut messages = turn_with_a_long_page();
+        messages.truncate(1);
+        let (got, seen) = ask(vec![Say::TooLong], &mut messages).await;
+        assert!(got.is_err());
+        assert_eq!(seen.len(), 1);
+    }
+
+    /// A small window keeps half of its room for lookups.
+    #[test]
+    fn the_tool_list_is_charged_but_never_takes_everything() {
+        let tools = registry::all_definitions();
+        let big = charge_tool_list(40_000, &tools);
+        assert!(big < 40_000 && big > 20_000, "{big}");
+        assert_eq!(charge_tool_list(3_000, &tools), 1_500);
     }
 
     #[test]

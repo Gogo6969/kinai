@@ -497,6 +497,43 @@ pub fn is_tool_choice_rejection(err: &str) -> bool {
             || lc.contains("does not"))
 }
 
+/// The server refused the request because the prompt is longer than the
+/// model can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextOverflow {
+    /// (tokens in the prompt, tokens the model holds), when the server
+    /// says so. llama.cpp does.
+    pub sizes: Option<(usize, usize)>,
+}
+
+/// Recognise "your prompt is too long" in a model server's error.
+pub fn context_overflow(err: &str) -> Option<ContextOverflow> {
+    let lc = err.to_ascii_lowercase();
+    let hit = [
+        "exceed_context_size",
+        "exceeds the available context size",
+        "context_length_exceeded",
+        "maximum context length",
+    ]
+    .iter()
+    .any(|p| lc.contains(p));
+    if !hit {
+        return None;
+    }
+    let number_after = |key: &str| -> Option<usize> {
+        let rest = &lc[lc.find(key)? + key.len()..];
+        let digits: String = rest
+            .chars()
+            .skip_while(|c| matches!(c, '"' | ':' | ' '))
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().ok()
+    };
+    Some(ContextOverflow {
+        sizes: number_after("\"n_prompt_tokens\"").zip(number_after("\"n_ctx\"")),
+    })
+}
+
 pub fn is_server_down_error(err: &str) -> bool {
     let lc = err.to_ascii_lowercase();
     [
@@ -580,6 +617,30 @@ mod tests {
         let raw = r#"{"choices":[{"message":{"content":"hi"}}]}"#;
         let parsed: ChatRespFull = serde_json::from_str(raw).unwrap();
         assert!(parsed.choices[0].finish_reason.is_none());
+    }
+}
+
+#[cfg(test)]
+mod context_overflow_tests {
+    use super::{context_overflow, ContextOverflow};
+
+    /// The shape llama.cpp answers with (field report 2026-12-29).
+    #[test]
+    fn llama_cpp_says_how_much_too_long() {
+        let err = r#"LLM error 400 Bad Request: {"error":{"code":400,"message":"request (49530 tokens) exceeds the available context size (49152 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":49530,"n_ctx":49152}}"#;
+        assert_eq!(context_overflow(err), Some(ContextOverflow { sizes: Some((49530, 49152)) }));
+    }
+
+    #[test]
+    fn other_servers_are_recognised_without_numbers() {
+        let err = "LLM error 400: This model's maximum context length is 32768 tokens.";
+        assert_eq!(context_overflow(err), Some(ContextOverflow { sizes: None }));
+    }
+
+    #[test]
+    fn other_errors_are_not_mistaken_for_it() {
+        assert_eq!(context_overflow("LLM error 503: Loading model"), None);
+        assert_eq!(context_overflow("LLM error 400: Invalid max_tokens value"), None);
     }
 }
 
