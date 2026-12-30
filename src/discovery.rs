@@ -5,9 +5,11 @@
 //! browses for the same service and emits `kinai://discovery` events so the
 //! UI can show "Smith Family KinAI on this network".
 
-use std::sync::OnceLock;
+use std::time::Duration;
 
-use mdns_sd::{ServiceDaemon, ServiceInfo};
+use anyhow::{Context, Result};
+use mdns_sd::{DaemonStatus, ServiceDaemon, ServiceInfo};
+use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter};
 
 use crate::SharedState;
@@ -17,7 +19,55 @@ const SERVICE_TYPE: &str = "_kinai._tcp.local.";
 /// The browse daemon spun up by `start_browser`. Held here so other code
 /// can ask it to re-emit the resolved set (e.g. when the user opens the
 /// Client setup page and the original mDNS announce already fired).
-static BROWSE_DAEMON: OnceLock<ServiceDaemon> = OnceLock::new();
+static BROWSE_DAEMON: Mutex<Option<ServiceDaemon>> = Mutex::new(None);
+
+/// How often `keep_running` looks whether a daemon is still there.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+
+/// False once the daemon's thread is gone. A daemon that is merely slow to
+/// answer counts as running: starting a second one beside it would
+/// announce the host twice.
+async fn is_running(daemon: &ServiceDaemon) -> bool {
+    let Ok(answer) = daemon.status() else {
+        return false;
+    };
+    match tokio::time::timeout(Duration::from_secs(5), answer.recv_async()).await {
+        Ok(Ok(DaemonStatus::Running(_))) | Err(_) => true,
+        Ok(_) => false,
+    }
+}
+
+/// Start a daemon and start it again whenever it is found gone.
+///
+/// Its thread reads whatever any device on the network sends. On
+/// 2026-12-28 one cut-off packet crashed it, and the host could not be
+/// found by new devices until KinAI was restarted, with nothing on screen
+/// to say so. That packet is handled now; this is for the next one.
+async fn keep_running(what: &str, every: Duration, mut start: impl FnMut() -> Result<ServiceDaemon>) {
+    let mut complained = false;
+    loop {
+        match start() {
+            Ok(daemon) => {
+                complained = false;
+                loop {
+                    tokio::time::sleep(every).await;
+                    if !is_running(&daemon).await {
+                        break;
+                    }
+                }
+                tracing::warn!("mdns: {what} had stopped; starting it again");
+            }
+            Err(e) => {
+                // Once, not every minute: a computer can be offline for days.
+                if !complained {
+                    tracing::warn!("mdns: {what} could not start, will keep trying: {e:#}");
+                    complained = true;
+                }
+                tokio::time::sleep(every).await;
+            }
+        }
+    }
+}
 
 pub fn start_advertise(state: &SharedState, app: AppHandle) {
     if !state.config.read().host.mdns_enabled {
@@ -28,56 +78,46 @@ pub fn start_advertise(state: &SharedState, app: AppHandle) {
     let family_name = cfg.host.family_name.clone();
 
     tauri::async_runtime::spawn(async move {
-        let Ok(daemon) = ServiceDaemon::new() else {
-            tracing::warn!("mdns daemon could not be created");
-            return;
-        };
-        let hostname = format!("{}.local.", sanitize(&family_name));
-        let instance = format!("KinAI - {}", family_name);
-        let Ok(ip) = local_ip_address::local_ip() else {
-            tracing::warn!("no local ip available for mdns");
-            return;
-        };
-        let info = match ServiceInfo::new(
-            SERVICE_TYPE,
-            &instance,
-            &hostname,
-            ip.to_string().as_str(),
-            port,
-            &[
-                ("family", family_name.as_str()),
-                ("version", env!("CARGO_PKG_VERSION")),
-            ][..],
-        ) {
-            Ok(info) => info,
-            Err(e) => {
-                tracing::warn!("mdns service info: {e}");
-                return;
-            }
-        };
-        if let Err(e) = daemon.register(info) {
-            tracing::warn!("mdns register: {e}");
-            return;
-        }
-        // The instance name is "KinAI - <family name>"; the port is the
-        // part worth having in the log.
-        tracing::info!("mdns: advertising on port {port}");
-        let _ = app.emit("kinai://mdns-advertising", serde_json::json!({"instance": instance}));
+        keep_running("advertising", CHECK_EVERY, || {
+            let instance = format!("KinAI - {family_name}");
+            let daemon = advertise(&family_name, &instance, port)?;
+            // The instance name is "KinAI - <family name>"; the port is the
+            // part worth having in the log.
+            tracing::info!("mdns: advertising on port {port}");
+            let _ = app.emit("kinai://mdns-advertising", serde_json::json!({"instance": instance}));
+            Ok(daemon)
+        })
+        .await;
     });
+}
+
+fn advertise(family_name: &str, instance: &str, port: u16) -> Result<ServiceDaemon> {
+    let hostname = format!("{}.local.", sanitize(family_name));
+    let ip = local_ip_address::local_ip().context("no local ip available")?;
+    let info = ServiceInfo::new(
+        SERVICE_TYPE,
+        instance,
+        &hostname,
+        ip.to_string().as_str(),
+        port,
+        &[("family", family_name), ("version", env!("CARGO_PKG_VERSION"))][..],
+    )?;
+    let daemon = ServiceDaemon::new()?;
+    daemon.register(info)?;
+    Ok(daemon)
 }
 
 pub fn start_browser(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Ok(daemon) = ServiceDaemon::new() else {
-            return;
-        };
-        let Ok(receiver) = daemon.browse(SERVICE_TYPE) else {
-            return;
-        };
-        // Stash the daemon for `rescan()` — failure here means a second
-        // start_browser call happened, which is benign (we just ignore).
-        let _ = BROWSE_DAEMON.set(daemon);
-        pump_events(app, receiver).await;
+        keep_running("searching", CHECK_EVERY, || {
+            let daemon = ServiceDaemon::new()?;
+            let receiver = daemon.browse(SERVICE_TYPE)?;
+            // For `rescan()`.
+            *BROWSE_DAEMON.lock() = Some(daemon.clone());
+            tauri::async_runtime::spawn(pump_events(app.clone(), receiver));
+            Ok(daemon)
+        })
+        .await;
     });
 }
 
@@ -93,9 +133,11 @@ async fn pump_events(app: AppHandle, receiver: mdns_sd::Receiver<mdns_sd::Servic
                 .get_property_val_str("family")
                 .unwrap_or("Unknown")
                 .to_string();
+            // IPv4 only: that is what a host announces, and an IPv6
+            // link-local address would not work in a URL without its zone.
             let host_url = info
-                .get_addresses()
-                .iter()
+                .get_addresses_v4()
+                .into_iter()
                 .next()
                 .map(|ip| format!("ws://{ip}:{}/kin", info.get_port()))
                 .unwrap_or_default();
@@ -122,8 +164,9 @@ async fn pump_events(app: AppHandle, receiver: mdns_sd::Receiver<mdns_sd::Servic
 /// `while let Ok(..)` in `start_browser` fell out of its loop, and
 /// discovery stayed dead until the app restarted — pressing "Scan again"
 /// made things permanently worse instead of better.
-pub fn rescan(app: AppHandle) -> anyhow::Result<()> {
-    if let Some(daemon) = BROWSE_DAEMON.get() {
+pub fn rescan(app: AppHandle) -> Result<()> {
+    let daemon = BROWSE_DAEMON.lock().clone();
+    if let Some(daemon) = daemon {
         // End the previous subscription FIRST. This is not optional
         // hygiene: `browse` alone does not retire the old listener —
         // besides the querier map entry, the daemon keeps a sender clone
@@ -146,4 +189,73 @@ fn sanitize(s: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// A free UDP port, so the tests stay off the real mDNS port and
+    /// nothing they send leaves this machine.
+    fn free_port() -> u16 {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.local_addr().unwrap().port()
+    }
+
+    /// The 2026-12-28 crash: an NSEC answer whose data ends right after
+    /// the name. mdns-sd 0.11 read past the end and its thread died.
+    #[tokio::test]
+    async fn a_cut_off_packet_does_not_stop_discovery() {
+        let port = free_port();
+        let daemon = ServiceDaemon::new_with_port(port).unwrap();
+        assert!(is_running(&daemon).await);
+        let name = b"\x01a\x05local\x00";
+        let mut packet = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        packet.extend(name);
+        packet.extend([0, 47, 0, 1, 0, 0, 0, 120, 0, name.len() as u8]);
+        packet.extend(name);
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.send_to(&packet, ("127.0.0.1", port)).unwrap();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(is_running(&daemon).await);
+        let _ = daemon.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_is_gone_is_started_again() {
+        let started = Arc::new(AtomicUsize::new(0));
+        let count = started.clone();
+        let task = tokio::spawn(async move {
+            keep_running("test", Duration::from_millis(100), || {
+                let daemon = ServiceDaemon::new_with_port(free_port())?;
+                // The first one dies at once; the second stays.
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = daemon.shutdown();
+                }
+                Ok(daemon)
+            })
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        task.abort();
+        assert_eq!(started.load(Ordering::SeqCst), 2, "started again once, then left alone");
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_is_tried_again() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let count = tries.clone();
+        let task = tokio::spawn(async move {
+            keep_running("test", Duration::from_millis(50), || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(anyhow::anyhow!("no network"))
+            })
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        task.abort();
+        assert!(tries.load(Ordering::SeqCst) >= 3);
+    }
 }
