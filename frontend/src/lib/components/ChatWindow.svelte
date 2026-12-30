@@ -26,7 +26,7 @@
   import { resolveActiveSlot, slotFromCommand, slotName, slotCommand, type SlotSlug } from '$lib/activeModel';
   import { THIS_COMPUTER, isMac, MODIFIERS } from '$lib/platform';
   import { displayModelName } from '$lib/modelName';
-  import { Send, Square, Paperclip, X, FileText, Image as ImageIcon, Check, ChevronUp, ZoomIn } from '@lucide/svelte';
+  import { Send, Square, Paperclip, X, FileText, Image as ImageIcon, Check, ChevronUp, ZoomIn, SquarePen, CircleQuestionMark } from '@lucide/svelte';
   import ImagePreview from './ImagePreview.svelte';
 
 
@@ -252,6 +252,29 @@
     slotMenuOpen = false;
     if (slug === activeModel.slot) return;
     void app.send(slotCommand(slug));
+  }
+
+  /** Menu → New chat: what `/newchat` does. Whatever is already typed
+   *  stays in the box, ready to be asked in the new chat. */
+  async function menuNewChat() {
+    slotMenuOpen = false;
+    try {
+      await app.newThread();
+      inputEl?.focus();
+    } catch (e) {
+      const msg = String(e).replace(/^Error:\s*/, '');
+      window.dispatchEvent(
+        new CustomEvent('kin-toast', { detail: { msg: `✗ Couldn't start a new chat: ${msg}`, ms: 5000 } })
+      );
+    }
+  }
+
+  /** Menu → Help: sends `/help`, so the list comes from the host and names
+   *  exactly what it offers. Waits its turn behind a running answer. */
+  function menuHelp() {
+    slotMenuOpen = false;
+    follow = true;
+    app.enqueue('/help');
   }
 
   const SLASH_COMMANDS = $derived.by(() => {
@@ -1070,23 +1093,33 @@
             : `The ${slotName(activeModel.slot)} model${activeModel.model ? ` (${displayModelName(activeModel.model)})` : ''} looks unreachable — KinAI will switch to an available one for this turn.`}
         >
           <span>{slotName(activeModel.slot)}:</span>
-          {#if slotChoices.length >= 2}
-            <ChevronUp size={11} class="opacity-60 transition-transform {slotMenuOpen ? '' : 'rotate-180'}" />
-          {/if}
+          <ChevronUp size={11} class="opacity-60 transition-transform {slotMenuOpen ? '' : 'rotate-180'}" />
         </button>
 
         <!-- Model picker. Opens UPWARD: the composer sits at the bottom of
-             the window, so a downward menu would fall off-screen. Only
-             rendered when there is an actual choice to make. -->
-        {#if slotMenuOpen && slotChoices.length >= 2}
+             the window, so a downward menu would fall off-screen. New chat
+             and Help frame the models; the models themselves are listed
+             only when there is an actual choice to make. -->
+        {#if slotMenuOpen}
           <div
             class="absolute bottom-full mb-2 z-50 w-72 max-w-[calc(100vw-1.5rem)]
                    {slotMenuAlignRight ? 'right-0' : 'left-0'}
                    rounded-xl border border-white/10
-                   bg-ink-900/95 backdrop-blur shadow-2xl py-1.5"
+                   bg-ink-900 shadow-2xl py-1.5"
             role="menu"
           >
-            {#each slotChoices as choice (choice.slug)}
+            <button
+              type="button"
+              role="menuitem"
+              class="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-white/5 transition-colors"
+              onclick={menuNewChat}
+            >
+              <SquarePen size={14} class="shrink-0 text-teal-300" aria-hidden="true" />
+              <span class="flex-1 text-[13px] leading-5">New chat</span>
+              <span class="font-mono text-[11.5px] text-white/45">/newchat</span>
+            </button>
+            <div class="my-1 border-t border-white/10" role="separator"></div>
+            {#each slotChoices.length >= 2 ? slotChoices : [] as choice (choice.slug)}
               {@const active = choice.slug === activeModel.slot}
               {@const offline = choice.alive === false}
               <button
@@ -1111,6 +1144,19 @@
                 {/if}
               </button>
             {/each}
+            {#if slotChoices.length >= 2}
+              <div class="my-1 border-t border-white/10" role="separator"></div>
+            {/if}
+            <button
+              type="button"
+              role="menuitem"
+              class="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-white/5 transition-colors"
+              onclick={menuHelp}
+            >
+              <CircleQuestionMark size={14} class="shrink-0 text-teal-300" aria-hidden="true" />
+              <span class="flex-1 text-[13px] leading-5">Help — all commands</span>
+              <span class="font-mono text-[11.5px] text-white/45">/help</span>
+            </button>
           </div>
         {/if}
       </div>
